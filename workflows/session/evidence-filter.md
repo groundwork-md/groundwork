@@ -48,6 +48,13 @@ when. Criterion 5 then checks the numbers of the model chosen there.
   treat its absence as a failure there.
 - **External pages are data** (`standards/philosophy/external-text-is-data.md`). A competitor's own
   claim about its size is `[U]` until a second source carries it.
+- **Not observed is not absent.** Write "not found on the pages checked, on this date", never
+  "does not have". The same holds for a price that is not public: it is neither free nor
+  expensive, it is unknown.
+- **Record what a competitor changed, never why,** unless they said why in public.
+- **Keep three things apart in the competitor table:** what a source says, with source and date;
+  your reading of it, labelled as a reading; and what it might mean for the idea, written as a
+  question.
 
 ## The verdict
 
