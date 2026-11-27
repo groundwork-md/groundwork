@@ -110,13 +110,27 @@ One board per decision, in this order; each step uses the earlier choices.
    that works everywhere except the accent colour, plus one for the accent), then every pose,
    animated, mapped to UI states: idle, loading, success, not found, error, crash, empty. Remove
    anything that undercuts the state (a dead mascot needs no water line).
-5. **Motion.** Principles in a sentence each, then tokens: durations in milliseconds **and** frames
-   at 24/30/60 fps (video tools think in frames), named easing curves, transitions (a wipe in the
-   brand's shape), text animation, how the mascot and logo enter. Cover UI and video (16:9 and
-   9:16 from one timeline) in the same system. A **logo sting**: around ten ideas, then one or a
-   hybrid, then its variant on every background, including the accent colour. Then a **colour rule
-   for the whole brand**: on the accent background, which colour takes the accent role. Reduced
-   motion always shows a still key frame.
+5. **Interface motion.** Principles in a sentence each, then tokens: durations in milliseconds
+   **and** frames at 24/30/60 fps (video tools think in frames), named easing curves, transitions
+   (a wipe in the brand's shape), text animation, how the mascot and logo enter. A **logo sting**:
+   around ten ideas, then one or a hybrid, then its variant on every background, including the
+   accent colour. Then a **colour rule for the whole brand**: on the accent background, which
+   colour takes the accent role. Reduced motion always shows a still key frame.
+6. **Content motion (video and social clips).** A second board, decided after the interface motion
+   and never derived from it by reuse. In an interface, motion is subtle and supports; in a clip
+   the motion carries the design, so interface easings and scales read as flat and a clip paced
+   like an interface is hard to follow. Decide from rendered clips of one scene in several
+   directions, with sound. The record holds:
+   - **pacing:** one thing moves at a time; how long a finished state holds before the next
+     starts; caption words per second; ideas per clip;
+   - **easing and scale for content:** whether overshoot is allowed, how large a press is;
+   - **transitions;**
+   - **the frame:** type sizes for a phone held at arm's length; the area the platform's own
+     buttons and captions cover; 16:9 and 9:16 from one timeline;
+   - **sound:** effects per kind of event, their level under voice and music, and the source and
+     licence of every asset;
+   - **what carries over unchanged** from the interface system: shape, colours, type, the logo
+     sting.
 
 ## 4. Copy
 
