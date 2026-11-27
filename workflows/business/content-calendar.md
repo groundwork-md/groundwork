@@ -16,6 +16,10 @@ none of the ones in circulation come with a source. **Nothing here promises reac
   reader should take. Reach by itself is not a goal.
 - **Three to five pillars:** subjects the project can speak about from its own work, each with the
   audience question it answers. Promotion is one pillar among them, the smallest.
+- **A funnel stage per pillar (optional):** reach, teaching or proof. A split of about 40/40/20 is a
+  convention among agencies that sell this work and comes with no source; take it as a starting
+  point, not a finding. For each pillar record the exact buyer, why the project may speak on it
+  and the proof it holds. A subject area is not a piece; an argument or a process is.
 - **Channels:** at most two to start, chosen from where the audience was found in the evidence
   filter, with each platform's rules read and dated.
 - **The cycle:** one or two weeks, and how many pieces a cycle holds. Set by the time that is really
@@ -31,12 +35,17 @@ none of the ones in circulation come with a source. **Nothing here promises reac
    must make sense to someone who never sees the source.
 3. **Adapt, do not copy,** per channel: length, format, aspect ratio, first line. For video: the
    point is on screen as text in the first seconds, captions always, one idea per clip.
-4. **Write and check.** Copy goes through the project's copy rules and its pattern pass for
+4. **Plan each piece in four lines before drafting:** what it must convey, in one sentence; the
+   format that fits this material; the facts it will use; their order. If the first line cannot be
+   written, go back to the source piece. A piece never claims more (a stronger opinion, a number,
+   a story) than its source supports.
+5. **Write and check.** Copy goes through the project's copy rules and its pattern pass for
    machine-written text. A first line built from a formula is filled with a specific fact or it is
-   rewritten.
-5. **Queue,** spread across the cycle, as drafts. A person approves before anything is scheduled or
+   rewritten. The review ends in one of three verdicts, pass, revise or rethink: it judges the idea
+   and its format before any line is edited, and names at most three fixes.
+6. **Queue,** spread across the cycle, as drafts. A person approves before anything is scheduled or
    published. Nothing is published by an agent on its own.
-6. **Log each published piece** in one table: date, channel, pillar, format, first line, link, and
+7. **Log each published piece** in one table: date, channel, pillar, format, first line, link, and
    after a fixed interval the numbers that channel shows plus the one that matters (clicks,
    sign-ups, enquiries that day).
 

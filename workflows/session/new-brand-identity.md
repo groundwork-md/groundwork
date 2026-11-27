@@ -122,15 +122,26 @@ One board per decision, in this order; each step uses the earlier choices.
    like an interface is hard to follow. Decide from rendered clips of one scene in several
    directions, with sound. The record holds:
    - **pacing:** one thing moves at a time; how long a finished state holds before the next
-     starts; caption words per second; ideas per clip;
-   - **easing and scale for content:** whether overshoot is allowed, how large a press is;
+     starts; caption words per second; ideas per clip. **Two speeds:** feedback to an action stays
+     as quick as in the real product, only the storytelling motion slows down. The payoff holds
+     about two seconds, and nothing sits still for longer than about three;
+   - **easing and scale for content:** whether overshoot is allowed, how large a press is. The
+     default until the board says otherwise: a small mark or icon may overshoot, text and large
+     surfaces settle without bounce;
    - **transitions;**
    - **the frame:** type sizes for a phone held at arm's length; the area the platform's own
      buttons and captions cover; 16:9 and 9:16 from one timeline;
    - **sound:** effects per kind of event, their level under voice and music, and the source and
      licence of every asset;
+   - **the still:** the poster frame is a settled beat chosen on purpose, never one caught
+     mid-change, and it is the clip's first frame, since most people see only that frame;
    - **what carries over unchanged** from the interface system: shape, colours, type, the logo
      sting.
+
+   **A clip is checked by filming it,** never from one screenshot of the settled state: a contact
+   sheet of the whole sequence, stills at each transition's exact times taken from the timeline,
+   the frame count against duration times frame rate, and one still with the platform's button
+   areas drawn over it.
 
 ## 4. Copy
 
