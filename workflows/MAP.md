@@ -12,7 +12,14 @@ category: "map"
 
 The concrete *how* for a recurring kind of work — read the whole file before doing that work.
 
-46 notes. Paths are relative to `workflows/`.
+50 notes. Paths are relative to `workflows/`.
+
+## business
+
+- [Content calendar: a few pillars, one source piece per cycle, derived posts, a posting log and a review](business/content-calendar.md)
+- [Launch: a readiness gate, three kinds of channel, staged release, and the week after](business/launch.md)
+- [Selling a service: build the offer first, then six documents from enquiry to paid invoice](business/sell-a-service.md)
+- [Support and feedback: one inbox, a tagged log, and a regular review that turns what users say into issues, copy and decisions](business/support-and-feedback.md)
 
 ## confidential
 
