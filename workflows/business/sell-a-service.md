@@ -62,3 +62,7 @@ that owns the business, with the sensitivity that layer requires.
 One paragraph in the offer's own note: what the client asked that the offer did not answer, where
 the estimate was wrong, and what changes in the offer. A lost enquiry gets the same paragraph.
 These are the evidence for the next price and the next version of the offer.
+
+**A case study comes only after delivery.** It is written from figures the client gave, and it is
+used only with the client's written approval of that exact text; a changed text is approved again.
+That a client paid is not a result. If one client's result is unusually good, the text says so.

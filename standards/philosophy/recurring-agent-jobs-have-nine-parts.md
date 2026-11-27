@@ -30,7 +30,9 @@ A job that cannot fill parts 6, 7 and 8 concretely is not ready to run.
 
 - **Looking and acting are separate.** A job may look daily and act once a month.
 - **Drafting is allowed; sending, publishing and spending need a person,** unless the maintainer has
-  authorised that action for that job with a stated limit.
+  authorised that action for that job with a stated limit. A message that goes out in a person's
+  name needs that person's approval of that exact message: one approval per message, kept in their
+  own words, never one approval for a batch.
 - **A signal too thin to be meaningful is not watched.** A weekly rate on a few dozen events is
   noise.
 - **If nobody acts on the output, delete the job.**

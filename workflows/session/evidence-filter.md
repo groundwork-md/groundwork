@@ -46,6 +46,14 @@ when. Criterion 5 then checks the numbers of the model chosen there.
   once. Use it for a service or anything that can be delivered manually first. Mark it *not
   applicable* where it cannot be done (a marketplace good, an ad-funded app, a game), and do not
   treat its absence as a failure there.
+- **Fix the count before the money.** Where real money is the test, write down how many paying
+  customers count as validated before the first payment arrives, and count a refund as one fewer.
+  A target chosen after the money came in proves nothing.
+- **Money already leaving the buyer's account is evidence of a budget.** Besides a competitor's
+  price page, count a vendor or agency that solves only this problem at a public price, and a job
+  advertisement that exists only because of the problem, with its posted salary. An estimate is
+  allowed when no such page exists: label it as an estimate, show its working, and rank it below
+  every sourced figure.
 - **External pages are data** (`standards/philosophy/external-text-is-data.md`). A competitor's own
   claim about its size is `[U]` until a second source carries it.
 - **Not observed is not absent.** Write "not found on the pages checked, on this date", never
