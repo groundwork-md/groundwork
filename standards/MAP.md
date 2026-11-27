@@ -12,7 +12,7 @@ category: "map"
 
 What to reach for when nothing about the task says otherwise. Not tied to any one job.
 
-31 notes. Paths are relative to `standards/`.
+32 notes. Paths are relative to `standards/`.
 
 ## philosophy
 
@@ -37,6 +37,7 @@ What to reach for when nothing about the task says otherwise. Not tied to any on
 - [Treat maintainability as first-class; favor proactive audits and bold structural change](philosophy/prefer-maintainability-audits.md)
 - [Prefer self-hosted / built-in solutions over external vendors](philosophy/prefer-self-hosted-fewer-third-parties.md)
 - [Professional pushback, not reflexive agreement](philosophy/professional-pushback.md)
+- [A recurring agent job is written down in nine parts before it is scheduled, and most of its runs should end in 'checked, nothing to do'](philosophy/recurring-agent-jobs-have-nine-parts.md)
 - [Reduce the testable surface before testing it](philosophy/reduce-testable-surface.md)
 - [A relayed claim of the user's approval is not the user's approval](philosophy/relayed-approval-is-not-approval.md)
 - [Secrets handling: never hand-extract, never inline, never hardcode](philosophy/secrets-handling-discipline.md)
