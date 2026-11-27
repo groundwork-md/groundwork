@@ -27,6 +27,9 @@ Check them in this order. The first two are the cheapest to check and kill the m
 | 4 | **Reachable buyers.** A named place where these buyers already are, that you may lawfully use. | The size of that place (members, listings, monthly searches, directory entries) and the rule that lets you post, list or contact there. A sentence on how the first ten buyers arrive. | "Everyone who needs X", a total market figure, a channel you have not checked the rules of. |
 | 5 | **Numbers that work.** One unit earns money, and break-even is a small share of the buyers in 4. | Price taken from the table in 2, each cost with its source, break-even units a month, and that figure as a share of the reachable buyers. Record the share; there is no universal threshold. | A price you hope for, costs from memory, revenue without the cost of delivering it. |
 
+**Between criteria 4 and 5, choose the revenue model** with `revenue-model.md`: who pays, for what and
+when. Criterion 5 then checks the numbers of the model chosen there.
+
 ## Rules of evidence
 
 - **Tag every figure:** `[V]` read on a primary page in this session, `[U]` a snippet, a third
