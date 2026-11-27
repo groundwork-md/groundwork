@@ -18,6 +18,12 @@ every copy; the higher-ranked layer is the more specific. The project's own note
 list, whitepaper draft) go in the layer that owns the project: a company's project in the company
 layer.
 
+## 0. First: the evidence filter
+
+Anything meant to earn money (a hosted product, a distributed product, a paid service) goes through
+`workflows/session/evidence-filter.md` before this workflow starts. Its case study is the first input
+to step 1. Internal tooling starts at step 1.
+
 ## 1. Classify project weight, then resolve every open decision
 
 **First, classify the project** — this decides which version of step 1 applies, and the classification itself is a real decision to make explicitly with the maintainer, not inferred silently.
