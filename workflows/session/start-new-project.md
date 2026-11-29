@@ -18,8 +18,10 @@ every copy; the higher-ranked layer is the more specific. The project's own note
 list, whitepaper draft) go in the layer that owns the project: a company's project in the company
 layer.
 
-## 0. First: the evidence filter
+## 0. First: idea conception, then the evidence filter
 
+An idea that is not yet one concrete definition (buyer, job, form, payer), or a project whose
+definition is open again, first goes through `workflows/session/idea-conception.md`.
 Anything meant to earn money (a hosted product, a distributed product, a paid service) goes through
 `workflows/session/evidence-filter.md` before this workflow starts. Its case study is the first input
 to step 1. Internal tooling starts at step 1.

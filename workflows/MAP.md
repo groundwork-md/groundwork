@@ -12,7 +12,7 @@ category: "map"
 
 The concrete *how* for a recurring kind of work — read the whole file before doing that work.
 
-50 notes. Paths are relative to `workflows/`.
+51 notes. Paths are relative to `workflows/`.
 
 ## business
 
@@ -57,6 +57,7 @@ The concrete *how* for a recurring kind of work — read the whole file before d
 - [Close-down-session: mine ~/.claude for durable notes, then wipe and recreate from groundwork](session/close-down-session.md)
 - [Disk hygiene: reclaim regenerable cache buildup, and consolidate scattered drives into one archive](session/disk-hygiene.md)
 - [Evidence filter: an idea becomes a project only when competition, gap, buyers, numbers and blockers are each settled by a sourced metric](session/evidence-filter.md)
+- [Idea conception: turn a field into four to six concrete product definitions, screen them cheaply, and send one or two to the evidence filter](session/idea-conception.md)
 - [New brand identity: positioning, visual system, motion and copy, decided from options before any asset is built](session/new-brand-identity.md)
 - [Retire-project: clean up a scrapped project's memory before it goes stale](session/retire-project.md)
 - [Revenue model: map how competitors charge, generate models they cannot follow, test each with numbers, then choose](session/revenue-model.md)

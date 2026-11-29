@@ -4,7 +4,7 @@ type: "rule"
 category: "session"
 ---
 
-Runs **before** `start-new-project.md`, for anything that is meant to earn money: a hosted product,
+Runs **after** `idea-conception.md` and **before** `start-new-project.md`, for anything that is meant to earn money: a hosted product,
 a distributed product or a paid service. Internal tooling skips it. `start-new-project.md` settles
 every decision about *how* to build. This filter settles *whether*, and it does so with numbers
 somebody else can check.
