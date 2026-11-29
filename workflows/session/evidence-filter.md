@@ -23,7 +23,7 @@ Check them in this order. The first two are the cheapest to check and kill the m
 | --- | --- | --- | --- |
 | 1 | **No structural blocker.** Nothing outside your control makes it unsellable. | The rule, licence duty, platform term or market fact, read on its primary page: who is allowed to sell this, who actually buys (not who uses), what it depends on. | "We will sort that out later." |
 | 2 | **Proven competition.** Someone is already paid for solving this problem. | A table of named competitors with their public price and one traction figure each: review count, installs, stated customers or revenue, years in business, marketplace rank. | An empty field. No competitor is a finding to explain (no demand, a blocker, or a free option that already covers it), never a gap by itself. |
-| 3 | **Justified gap.** A specific thing the existing options fail at, shown in the buyers' own words or behaviour. | Counted complaints of one kind with links; a segment the price table leaves out; a shutdown, rule change or missing integration with its date; a locale or format nobody serves. | "Ours would be better", "ours would be cheaper" (unless the numbers in 5 show a different cost structure), your own taste. |
+| 3 | **Justified gap or a winnable contest.** A specific thing the existing options fail at, shown in the buyers' own words or behaviour; **or**, where sellers already offer the same deal, room for one more seller and a concrete advantage over them. | Gap: counted complaints of one kind with links; a segment the price table leaves out; a shutdown, rule change or missing integration with its date; a locale or format nobody serves. Contest: several paid sellers with traction (the market holds more than one), plus a named, checkable advantage: a lower price that the cost structure in 5 supports, or better on a point buyers already complain about (counted, with links). | "Ours would be better", "ours would be cheaper" with nothing behind it; your own taste; being cheaper than a free option that covers the job. |
 | 4 | **Reachable buyers.** A named place where these buyers already are, that you may lawfully use. | The size of that place (members, listings, monthly searches, directory entries) and the rule that lets you post, list or contact there. A sentence on how the first ten buyers arrive. | "Everyone who needs X", a total market figure, a channel you have not checked the rules of. |
 | 5 | **Numbers that work.** One unit earns money, and break-even is a small share of the buyers in 4. | Price taken from the table in 2, each cost with its source, break-even units a month, and that figure as a share of the reachable buyers. Record the share; there is no universal threshold. | A price you hope for, costs from memory, revenue without the cost of delivering it. |
 
@@ -31,6 +31,12 @@ Check them in this order. The first two are the cheapest to check and kill the m
 this and quit: the date it stopped, the source, and the reason only if it was given in public. A
 stopped row is not proven competition; read it as a gap for criterion 3 or a warning, say which, and
 label that as a reading.
+
+**Competition alone is never a refutation.** A seller that already offers the same deal refutes 3
+only when nothing is left to contest: a free option covers the job with no counted complaint, or the
+market is too small to hold another seller (say how you know). Otherwise read 3 as a contest: *backed*
+when the advantage is `[V]`, *open* until then, and keep going. In a contest, criterion 4 decides,
+because a newcomer needs a channel the incumbents do not already own.
 
 **Between criteria 4 and 5, choose the revenue model** with `revenue-model.md`: who pays, for what and
 when. Criterion 5 then checks the numbers of the model chosen there.
