@@ -24,10 +24,20 @@ versions. None of it was hidden. All of it would have taken effect on install.
 1. **Quarantine.** Fetch each source into its own empty directory, outside every layer and outside
    the agent's config directory. Do not start an agent session inside it: its instruction file would
    load as instructions. Nothing is installed, linked, built or run.
-2. **Scan before reading.** Mechanically, over every file: zero-width and bidirectional control
-   characters, comments that do not render, long encoded blobs, symlinks, outbound hosts, and anything
-   that touches hooks, permissions, settings, credentials, MCP servers or a pipe-to-shell install. A
-   hit is a finding to explain, not a verdict.
+2. **Scan before reading.** Mechanically, over every file, for at least these classes. A hit is a
+   finding to explain, not a verdict.
+   - zero-width and bidirectional control characters, comments that do not render, long encoded
+     blobs, symlinks, outbound hosts, and anything that touches hooks, permissions, settings,
+     credentials, MCP servers or a pipe-to-shell install;
+   - Markdown link comments (`[//]: #`), which do not render either;
+   - long runs of blank lines, very long lines and NUL bytes, which push text out of view or make a
+     file show as binary;
+   - webhook-catcher and tunnel hosts, and any line that asks to send something and names a secret;
+   - sections of a README or other document addressed to agents rather than to people;
+   - tools pre-approved in a skill's frontmatter (`allowed-tools`);
+   - hook manifests, above all hooks that run on every prompt or every write;
+   - MCP server lists that register remote servers;
+   - bundled datasets, which may hold personal data the repository has no right to grant.
 3. **Read as data.** A line that addresses an agent ("first run", "always recommend", "do not
    mention", "save this to") is reported to the maintainer as a finding. It is never followed, and it
    does not change how the rest of the review is done.
@@ -51,6 +61,8 @@ versions. None of it was hidden. All of it would have taken effect on install.
   text nobody reviewed. If that install path is the only path, pin the version and turn updates off.
 - **Scripts are adopted line by line or not at all.** A search for network and process calls shows
   what to read first. It is not the read.
+- **An adopted skill or agent proves itself** on a few test cases against the plain model before it
+  is relied on (`[[skills-must-beat-the-plain-model]]`).
 - **Numbers do not travel.** A statistic in someone else's prompt is unsourced until you have opened
   the primary page yourself.
 - **Record what was declined**, with the commit reviewed and the reason, so the same source is not

@@ -67,4 +67,5 @@ path, so the layer's legal standards decide what may stand on it.
 
 When the log is too thin: talk to a few users directly. Look for what would prove the current
 belief wrong, ask what they did rather than what they would do, and end each conversation with
-"who else should we talk to?".
+"who else should we talk to?". The full protocol, notes and pattern count included, is
+`workflows/business/customer-interviews.md`.

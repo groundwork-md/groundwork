@@ -26,7 +26,8 @@ filter's verdict mean something.
   (income, reach, learning), the time and people available to operate it, the hosting and stack
   defaults, the jurisdiction, and the current portfolio focus. **List each ruling that limits how
   buyers may be reached,** and ask the maintainer if it is not settled: may possible buyers be
-  contacted before launch, and where? A candidate that breaks a constraint is dropped in step 3, not
+  contacted before launch, and where? Interviews, if allowed, follow
+  `workflows/business/customer-interviews.md`. A candidate that breaks a constraint is dropped in step 3, not
   argued around.
 - **On a restart,** the project's own archived decisions are input, not constraints: they bind only
   where a standing rule in the layers says the same.

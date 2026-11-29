@@ -12,7 +12,7 @@ category: "map"
 
 What to reach for when nothing about the task says otherwise. Not tied to any one job.
 
-32 notes. Paths are relative to `standards/`.
+33 notes. Paths are relative to `standards/`.
 
 ## philosophy
 
@@ -44,6 +44,7 @@ What to reach for when nothing about the task says otherwise. Not tied to any on
 - [Separate concerns, state variation as data, and document every public surface](philosophy/separate-concerns-and-document-every-public-surface.md)
 - [Separate verification from deployment, and never gate on a signal you cannot decompose](philosophy/separate-verification-from-deployment.md)
 - [A running system's silence is not evidence it works](philosophy/silence-is-not-evidence-a-system-works.md)
+- [A skill or agent earns its place by beating the plain model on a few test cases, at a measured cost](philosophy/skills-must-beat-the-plain-model.md)
 - [A standard written before implementation needs a provisioning checkpoint](philosophy/standards-need-a-provisioning-checkpoint.md)
 - [A subagent never has implicit merge authority](philosophy/subagent-merge-authority-must-be-explicit.md)
 - [Verify before claiming done: re-run fresh, persist evidence, no vague completion claims](philosophy/verify-before-claiming-done.md)

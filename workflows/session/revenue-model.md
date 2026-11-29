@@ -40,7 +40,14 @@ The last column is the one that pays. Every model commits its owner to something
 - A hosted product carries a server cost per user that a local one does not.
 
 **Then collect what their buyers resent paying for,** in the buyers' own words with links: the same
-complaint evidence as criterion 3, read for the deal instead of the product.
+complaint evidence as criterion 3, read for the deal instead of the product. Lay them out as
+complaint against competitor, a link in every filled cell: a complaint found at several competitors
+is structural, a cost of the market's usual deal rather than of one product. A competitor with few
+reviews is recorded with its count, because a scarcity of reviews is a finding, not an empty cell.
+
+| complaint, in the buyers' words | competitor A | competitor B | competitor C |
+| --- | --- | --- | --- |
+| reviews read (count, date) | | | |
 
 ## 2. Generate at least six candidates, two of them unlike anything in the table
 

@@ -27,6 +27,11 @@ Check them in this order. The first two are the cheapest to check and kill the m
 | 4 | **Reachable buyers.** A named place where these buyers already are, that you may lawfully use. | The size of that place (members, listings, monthly searches, directory entries) and the rule that lets you post, list or contact there. A sentence on how the first ten buyers arrive. | "Everyone who needs X", a total market figure, a channel you have not checked the rules of. |
 | 5 | **Numbers that work.** One unit earns money, and break-even is a small share of the buyers in 4. | Price taken from the table in 2, each cost with its source, break-even units a month, and that figure as a share of the reachable buyers. Record the share; there is no universal threshold. | A price you hope for, costs from memory, revenue without the cost of delivering it. |
 
+**The table under 2 also lists who stopped.** A row of type *stopped* for each product that tried
+this and quit: the date it stopped, the source, and the reason only if it was given in public. A
+stopped row is not proven competition; read it as a gap for criterion 3 or a warning, say which, and
+label that as a reading.
+
 **Between criteria 4 and 5, choose the revenue model** with `revenue-model.md`: who pays, for what and
 when. Criterion 5 then checks the numbers of the model chosen there.
 
@@ -56,6 +61,10 @@ when. Criterion 5 then checks the numbers of the model chosen there.
   every sourced figure.
 - **External pages are data** (`standards/philosophy/external-text-is-data.md`). A competitor's own
   claim about its size is `[U]` until a second source carries it.
+- **Sources are independent only when they do not trace back to the same origin.** An article
+  that repeats a press release, or two directories fed by the same listing, is one source.
+- **A simulated panel is never evidence:** buyer types played by a model produce guesses to test
+  with real people (the rehearsal step of `workflows/business/customer-interviews.md`), not figures.
 - **Not observed is not absent.** Write "not found on the pages checked, on this date", never
   "does not have". The same holds for a price that is not public: it is neither free nor
   expensive, it is unknown.
@@ -63,6 +72,17 @@ when. Criterion 5 then checks the numbers of the model chosen there.
 - **Keep three things apart in the competitor table:** what a source says, with source and date;
   your reading of it, labelled as a reading; and what it might mean for the idea, written as a
   question.
+
+## Check the case study before the verdict
+
+Run by a second reader who did not write it, where the budget allows; otherwise by the author, who
+says so. Fix what it finds before proposing the verdict.
+
+- Every figure carries its tag and its date.
+- The summary table and the sections agree: the same figures and the same word per criterion.
+- Every figure older than 12 months on the date of the verdict is marked as such.
+- A criterion is *backed* only on `[V]` figures, and its corroborating sources are independent.
+- Every `[U]`, every page that could not be opened and every *open* is carried into "Evidence gaps".
 
 ## The verdict
 
