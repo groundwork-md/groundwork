@@ -22,17 +22,22 @@ filter's verdict mean something.
   definition inside it.
 - **The trigger:** why the field moves now (a rule with a date, a platform change, a shutdown, a
   new capability). A field without a trigger is not wrong, but say so.
-- **The maintainer's constraints,** from the layers, not from memory: the goal (income, reach,
-  learning), the time and people available to operate it, the standing hosting and stack defaults,
-  the jurisdiction, and the current portfolio focus. A candidate that breaks one is dropped in step 3,
-  not argued around.
+- **The maintainer's constraints,** from the standing rules in the layers, not from memory: the goal
+  (income, reach, learning), the time and people available to operate it, the hosting and stack
+  defaults, the jurisdiction, and the current portfolio focus. **List each ruling that limits how
+  buyers may be reached,** and ask the maintainer if it is not settled: may possible buyers be
+  contacted before launch, and where? A candidate that breaks a constraint is dropped in step 3, not
+  argued around.
+- **On a restart,** the project's own archived decisions are input, not constraints: they bind only
+  where a standing rule in the layers says the same.
 - **What is already known:** read the existing case studies and project notes in the field first
   (`vault/markets/`, an archived earlier attempt). Facts tagged `[V]` there may be reused with their
   date; nothing is researched twice.
 
 ## 2. Map who is in the field and what they must get done
 
-A short table, light research only (set the budget first: a few searches and pages):
+A short table, light research only. Set the budget first; the default is about 10 searches and 15
+pages, raised only when the field is new to the layers:
 
 | who | buys or only uses | the job they must get done | how they do it today | money already spent on it |
 | --- | --- | --- | --- | --- |
@@ -58,9 +63,9 @@ Vary one axis at a time from the map, and write every candidate before judging a
 one axis. Each candidate is one fixed paragraph, no product name yet (naming belongs to
 `start-new-project.md`):
 
-> For **<buyer>** who must **<job>** because **<trigger>**, this is a **<form>** that **<outcome>**.
-> Today they **<current way>**; this differs by **<one concrete difference>**. Paid by **<payer>**
-> for **<unit>**.
+> For **<buyer>** (used by **<user>**, when that is someone else) who must **<job>** because
+> **<trigger>**, this is a **<form>** that **<outcome>**. Today they **<current way>**; this differs
+> by **<one concrete difference>**. Paid by **<payer>** for **<unit>**.
 
 Then three lines per candidate: **what must exist** to sell it the first time (the smallest
 deliverable), **what operating it takes** each month, and **the first ten buyers**: where they are.
@@ -68,8 +73,10 @@ deliverable), **what operating it takes** each month, and **the first ten buyers
 **The screen** is a cheap kill, not a verdict. Per candidate, one word each, with a line of reason:
 
 1. **Fits the constraints** of step 1 (yes / no).
-2. **No visible structural blocker** at a glance: who may sell it, what it depends on (none seen /
-   one seen, named).
+2. **No visible structural blocker** at a glance (none seen / one seen, named). A blocker is a
+   prohibition, a licence or permission the maintainer cannot get, or a dependency that can refuse
+   you (a platform, a single partner). A duty that costs money or time is not a blocker: name it as a
+   cost for the evidence filter.
 3. **Someone already pays** for this job in this form or a near one (seen `[U]` or `[V]` / not seen).
    Not seen is not a kill: it is the first thing the filter checks.
 
@@ -85,9 +92,10 @@ job are what criteria 2 to 4 look for.
 
 ## The output
 
-One dated note in the vault of the layer that would own the project,
-`vault/markets/<field>-conception-<yyyy-mm>.md`, frontmatter `type: "conception"` beside `title`
-and `category`. The body: the field and constraints, the map, the candidates with their screen, the
+One dated note in the vault of the layer that would own the project: for a new idea
+`vault/markets/<field>-conception-<yyyy-mm>.md`, for a project that already has a folder (a restart)
+that folder, `vault/projects/<project>/<field>-conception-<yyyy-mm>.md`. Frontmatter
+`type: "conception"` beside `title` and `category`. The body: the field and constraints, the map, the candidates with their screen, the
 recommendation, and the evidence gaps.
 
 ## What this step does not do
