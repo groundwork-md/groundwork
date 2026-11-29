@@ -80,9 +80,24 @@ deliverable), **what operating it takes** each month, and **the first ten buyers
    cost for the evidence filter.
 3. **Someone already pays** for this job in this form or a near one (seen `[U]` or `[V]` / not seen).
    Not seen is not a kill: it is the first thing the filter checks.
+4. **Ceiling** (reaches the minimum / falls short / unknown). What the product would earn a month at
+   a realistic share of the buyers in the map (say the share, 1–3 % unless a source says otherwise)
+   and a price seen in the market, against the maintainer's minimum per product, recorded in a
+   private layer. An estimate with its working is enough here; the filter checks it later.
+5. **Dependency** (own ground / lives off others). It lives off others when its whole value is a
+   bridge between formats, APIs or platforms owned by other firms, so that a change on either side
+   breaks it or either side can add the feature itself. Building on an open standard, a format a law
+   defines, or an open protocol is own ground.
+6. **The maintainer wants to build it** (yes / no). Asked last, as one choice list over the
+   candidates still standing, each shown as its definition paragraph. Only the maintainer answers
+   this; an agent never guesses it.
 
-Drop what fails 1 or shows a blocker in 2. Rank the rest by how much they answer "why now" and "why
-us", in a sentence each.
+Drop what fails 1, shows a blocker in 2, falls short in 4, lives off others in 5, or gets a no in 6.
+Rank the rest by how much they answer "why now" and "why us", in a sentence each.
+
+**Why 4 to 6:** the filter tests whether an idea can sell, not whether it is worth the maintainer's
+years. A converter that passed every criterion was dropped afterwards for a low ceiling, a fragile
+dependency and no wish to build it; three cheap screens would have caught it before the money.
 
 ## 4. Recommend one or two for the filter
 
