@@ -25,6 +25,19 @@ feature is opt-in: a layer that does not enable it changes nothing.
 - **A value.** Not in a file it reads, not in a command's output, not in an error message, not in a
   log, not as an argument. A confidential value is the thing, not a hint about it.
 
+## System commands are a source too
+
+The rule covers more than documents. **Commands that administer a machine print secrets as part of
+their normal output**: disk-encryption tools list recovery passwords next to the key-protector IDs
+(`manage-bde -protectors -get`, `Get-BitLockerVolume` with its `KeyProtector` objects), and the same
+goes for `cryptsetup luksDump` with `--dump-volume-key`, keychain and credential-manager dumps,
+`env`/`printenv`, `git config --list` with tokens in remote URLs, and cloud CLIs that print access
+keys. Before running one, decide what is safe to see and print only that: select the non-secret
+fields (`Select MountPoint,VolumeStatus,ProtectionStatus`), pipe the rest through the layer's leak
+filter (`confidential.py filter`), or drop lines that match the secret's shape. A tool's own output
+never comes "pre-filtered" because it was asked a status question. A recovery password printed once
+is exposed for good: rotate it, or remove the protection it guarded.
+
 ## Why a local model's output is still filtered
 
 A local model reading a document is only half the guarantee. Whatever it writes is **read by the
