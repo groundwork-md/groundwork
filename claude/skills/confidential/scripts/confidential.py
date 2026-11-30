@@ -342,6 +342,9 @@ _MONEY = (r"(?:(?<![A-Za-z])(?:EUR|USD|GBP|CHF)\s?|[$€£]\s?)\d(?:[\d.,']*\d)?
 
 #: Generic detectors in priority order: (kind, regex, validator). A layer adds its own on top.
 DETECTORS = [
+    # BitLocker-style disk-encryption recovery password: 8 groups of 6 digits joined by hyphens. Shape only
+    # (real ones also have groups divisible by 11, but a stricter check would miss look-alikes).
+    ("recovery-password", re.compile(r"(?<![\d-])\d{6}(?:-\d{6}){7}(?![\d-])"), None),
     ("iban", re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b"), _iban_ok),
     ("email", re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"), None),
     ("evm-address", re.compile(r"\b0x[0-9a-fA-F]{40}\b"), None),

@@ -17,6 +17,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 SKILL = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "claude", "skills", "confidential")
 SCRIPT = os.path.join(SKILL, "scripts", "confidential.py")
 GUARD = os.path.join(SKILL, "hooks", "guard.py")
+OUTPUT_FILTER = os.path.join(SKILL, "hooks", "output_filter.py")
 sys.path.insert(0, os.path.join(SKILL, "scripts"))
 
 import confidential  # noqa: E402
@@ -31,6 +32,7 @@ Tax ID: {TAX_ID}
 IBAN: {IBAN}
 Contact: {EMAIL}
 """
+RECOVERY = "000011-000022-000033-000044-000055-000066-000077-000088"  # obviously fake
 VALUES = [IBAN, TAX_ID, NAME, EMAIL]
 
 CANNED = {
@@ -112,7 +114,7 @@ class Base(unittest.TestCase):
 
     def assertNoValue(self, *texts):
         for text in texts:
-            for v in VALUES:
+            for v in VALUES + [RECOVERY]:
                 self.assertNotIn(v, text)
                 self.assertNotIn(v.replace(" ", ""), text)
 
@@ -293,6 +295,15 @@ class Detectors(unittest.TestCase):
 
     def test_dates_and_short_numbers_are_not_findings(self):
         self.assertEqual(self.kinds("dated 2024-03-02, 03.02.2024 and page 12 of 40"), [])
+
+    def test_disk_encryption_recovery_password(self):
+        self.assertEqual(self.kinds(f"Numerical Password: {RECOVERY}"), ["recovery-password"])
+        self.assertEqual(self.kinds(f"({RECOVERY})\n"), ["recovery-password"])
+        # a shape that is not eight groups of six digits is not one
+        self.assertEqual(self.kinds("000011-000022-000033-000044-000055-000066-000077"), [])
+        self.assertEqual(self.kinds(RECOVERY + "-000099"), [])
+        self.assertEqual(self.kinds("000011-000022-000033-000044-000055-000066-000077-00008"), [])
+        self.assertEqual(self.kinds("0000011-000022-000033-000044-000055-000066-000077-000088"), [])
 
 
 class Filter(Base):
@@ -593,6 +604,116 @@ class Guard(Base):
         proc = self.call("Read", {"file_path": self.store}, config=self.write("bad.toml", "not toml ["))
         self.assertEqual(proc.returncode, 1)
         self.assertIn("not guarding", proc.stderr)
+
+
+class OutputFilter(Base):
+    """The PostToolUse hook: tool output goes through the leak filter before the model sees it."""
+
+    BASH = {"stdout": "", "stderr": "", "interrupted": False, "isImage": False}
+
+    def setUp(self):
+        super().setUp()
+        self.add("ACME_TAX_ID", "tax-id", TAX_ID)
+
+    def call(self, tool, response, config=None, event=None):
+        if event is None:
+            event = {"hook_event_name": "PostToolUse", "tool_name": tool, "tool_input": {}, "tool_response": response}
+        env = dict(os.environ, HOME=self.home, GWK_CONFIDENTIAL_CONFIG=config or self.config)
+        return subprocess.run([sys.executable, OUTPUT_FILTER], input=event if isinstance(event, str) else json.dumps(event),
+                              capture_output=True, text=True, env=env)
+
+    def replaced(self, tool, response, **kw):
+        """The updatedToolOutput the hook returns; asserts a clean exit and that no value is in anything printed."""
+        proc = self.call(tool, response, **kw)
+        self.assertEqual((proc.returncode, proc.stderr), (0, ""), proc.stdout)
+        self.assertNoValue(proc.stdout)
+        out = json.loads(proc.stdout)["hookSpecificOutput"]
+        self.assertEqual(out["hookEventName"], "PostToolUse")
+        return out["updatedToolOutput"]
+
+    def untouched(self, tool, response, **kw):
+        proc = self.call(tool, response, **kw)
+        self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, "", ""))
+
+    def test_a_recovery_password_in_bash_output_is_replaced_and_the_shape_kept(self):
+        out = self.replaced("Bash", dict(self.BASH, stdout=f"Numerical Password:\n  Password: {RECOVERY}\n", stderr="warn"))
+        self.assertRegex(out["stdout"], r"^BLOCKED: 1 matches \(kinds: recovery-password\)\. \S")
+        self.assertEqual({k: v for k, v in out.items() if k != "stdout"},
+                         {"stderr": "warn", "interrupted": False, "isImage": False})
+
+    def test_a_stored_value_in_read_content_is_replaced_and_fixed_words_survive(self):
+        response = {"type": "text", "file": {"filePath": "/tmp/notes.txt", "content": f"id {TAX_ID}\nmore",
+                                             "numLines": 2, "startLine": 1, "totalLines": 2}}
+        out = self.replaced("Read", response)
+        self.assertRegex(out["file"]["content"], r"^BLOCKED: 2 matches \(kinds: digits, tax-id\)")
+        self.assertEqual(out["type"], "text")
+        self.assertEqual(out["file"]["filePath"], "/tmp/notes.txt")
+        self.assertEqual(out["file"]["numLines"], 2)
+
+    def test_grep_output_and_mcp_content_blocks_are_checked_in_place(self):
+        out = self.replaced("Grep", {"mode": "content", "numFiles": 1, "filenames": ["a.txt"],
+                                     "content": f"a.txt:3:{EMAIL}", "numLines": 1})
+        self.assertRegex(out["content"], r"^BLOCKED: 1 matches \(kinds: email\)")
+        self.assertEqual((out["mode"], out["filenames"]), ("content", ["a.txt"]))
+        blocks = [{"type": "text", "text": "fine"}, {"type": "text", "text": f"iban {IBAN}"}]
+        out = self.replaced("mcp__acme__lookup", blocks)
+        self.assertEqual(out[0], {"type": "text", "text": "fine"})
+        self.assertRegex(out[1]["text"], r"^BLOCKED: 1 matches \(kinds: iban\)")
+        self.assertEqual(out[1]["type"], "text")
+
+    def test_a_plain_string_response_is_replaced(self):
+        self.assertRegex(self.replaced("WebFetch", f"mail {EMAIL}"), r"^BLOCKED: 1 matches \(kinds: email\)")
+
+    def test_several_matching_fields_give_one_message_and_total_count(self):
+        out = self.replaced("Bash", dict(self.BASH, stdout=f"id {TAX_ID}", stderr=f"mail {EMAIL}"))
+        self.assertRegex(out["stdout"], r"^BLOCKED: 3 matches \(kinds: digits, email, tax-id\)")
+        self.assertEqual(out["stderr"], "")
+
+    def test_clean_output_is_untouched(self):
+        self.untouched("Bash", dict(self.BASH, stdout="Pay {{ACME_TAX_ID}} by 2024-03-02. All checks passed (3 of 3).\n"))
+        self.untouched("Read", {"type": "text", "file": {"content": "hello", "numLines": 1}})
+
+    def test_output_without_text_is_untouched_and_never_loads_the_store(self):
+        os.remove(self.store)
+        broken = self.write("bad.toml", "not toml [")
+        self.untouched("Bash", self.BASH, config=broken)
+        self.untouched("Write", {"type": "create", "structuredPatch": []}, config=broken)
+        self.untouched("Bash", None, config=broken)
+
+    def test_does_nothing_when_not_enabled(self):
+        off = self.write("off.toml", "[confidential]\nenabled = false\n")
+        self.untouched("Bash", dict(self.BASH, stdout=f"id {TAX_ID} {RECOVERY}"), config=off)
+        self.untouched("Bash", dict(self.BASH, stdout=RECOVERY), config=self.write("none.toml", ""))
+
+    def test_other_events_are_untouched(self):
+        self.untouched("Bash", None, event={"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                                            "tool_response": {"stdout": TAX_ID}})
+
+    def test_visible_kinds_and_layer_detectors_apply(self):
+        config = self.write_config('visible_kinds = ["money"]\ndetectors = [{ kind = "case-ref", regex = "ACME-\\\\d{6}" }]\n')
+        self.untouched("Bash", dict(self.BASH, stdout="rent 987,65 EUR"), config=config)
+        out = self.replaced("Bash", dict(self.BASH, stdout="see ACME-123456"), config=config)
+        self.assertRegex(out["stdout"], r"kinds: case-ref")
+
+    def test_an_unreadable_store_fails_closed_without_naming_the_output(self):
+        with open(self.store, "w", encoding="utf-8") as f:
+            f.write("not json")
+        out = self.replaced("Bash", dict(self.BASH, stdout=f"id {TAX_ID}", stderr="boom"))
+        self.assertRegex(out["stdout"], r"^BLOCKED: output not checked \(UserError\)")
+        self.assertEqual((out["stderr"], out["interrupted"]), ("", False))
+
+    def test_a_broken_config_fails_closed_and_keeps_fixed_words(self):
+        out = self.replaced("Read", {"type": "text", "file": {"filePath": "/tmp/a", "content": f"x {TAX_ID}"}},
+                            config=self.write("bad.toml", "not toml ["))
+        self.assertEqual(out["type"], "text")
+        self.assertRegex(out["file"]["filePath"], r"^BLOCKED: output not checked \(UserError\)")
+        self.assertEqual(out["file"]["content"], "")
+
+    def test_an_unreadable_event_exits_2_with_a_notice_and_prints_nothing_else(self):
+        for event in ("", "not json", "[]", json.dumps({"hook_event_name": "PostToolUse"})):
+            proc = self.call("Bash", None, event=event)
+            self.assertEqual((proc.returncode, proc.stdout), (2, ""), event)
+            self.assertIn("NOT checked", proc.stderr)
 
 
 if __name__ == "__main__":

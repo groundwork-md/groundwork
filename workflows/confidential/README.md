@@ -12,8 +12,8 @@ values in them stay on the machine. The principle is
 `standards/philosophy/confidential-values-stay-local.md`; the rules that apply to any secret are
 [[secrets-handling-discipline]]. This is the process.
 
-The pieces ship in `claude/skills/confidential/`: the `confidential.py` command, a guard hook and
-the skill note. **Nothing here is active until a layer opts in.**
+The pieces ship in `claude/skills/confidential/`: the `confidential.py` command, a guard hook, an
+output filter hook and the skill note. **Nothing here is active until a layer opts in.**
 
 ## The idea in one paragraph
 
@@ -79,7 +79,7 @@ above the longest document you ingest.
 2. **Ingest** a document: `confidential.py ingest FILE`. The text is extracted (directly or with
    `text_command`; an image, or a PDF without a text layer through `image_command`, is first transcribed
    page by page by the local model, which needs vision), deterministic detectors run (IBAN with checksum, e-mail, phone-like numbers, `0x`
-   addresses, bech32 addresses, long digit runs, money amounts with a currency, plus the layer's own),
+   addresses, bech32 addresses, long digit runs, money amounts with a currency, disk-encryption recovery passwords, plus the layer's own),
    and the local model returns category, date, title, the sensitive items and a summary. New values go
    into the store; a value already stored keeps its name. Stored values are replaced by placeholders in
    the summary and the title, the leak filter runs, and **only the filtered result is printed**:
@@ -146,6 +146,73 @@ The hook contract is Claude Code's: the event arrives as JSON on stdin with `too
 proceed; any other exit code is a visible, non-blocking error. Re-check it against the current Claude
 Code hooks documentation when Claude Code is upgraded.
 
+## The output filter hook
+
+Nothing above forces a tool's **output** through the leak filter; that relied on the agent choosing to
+pipe it. `claude/skills/confidential/hooks/output_filter.py` is a Claude Code `PostToolUse` hook that does
+it for every call the matcher selects. It runs the tool's text output through the same checks as
+`confidential.py filter` (stored values, the built-in and the layer's detectors, `visible_kinds`). Nothing
+matches, or the layer is not enabled: it prints nothing and the output reaches the agent untouched. A match:
+the matching text field is replaced by `BLOCKED: n matches (kinds: ...)` and a one-line hint, and nothing
+else about the match is shown. Only text fields are rewritten; the rest of the tool's output structure is
+kept as it was, because Claude Code drops a replacement that does not have the tool's own output shape and
+then shows the original.
+
+Wire it next to the guard, in the same `settings.json`:
+
+```jsonc
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        // tools whose output can carry a value; add others (an MCP server, WebFetch) that your layer uses
+        "matcher": "Bash|Read|Grep|Glob|mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/skills/confidential/hooks/output_filter.py",
+            // the default is 600 s; a hook that hangs on an unreachable store should not hold up the session
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+When the output could not be checked (a config that does not parse, a store that cannot be read, any error in
+the hook), the hook **fails closed**: every text field of that output is withheld and the first says
+`BLOCKED: output not checked (ErrorName)`. Only the error's class name is printed, never its message and never
+any of the output. A layer that has no `[confidential]` table, or has `enabled = false`, is not affected. If the
+event itself cannot be read, the shape of the output is unknown and nothing can be replaced; the hook then exits
+2 with a notice on stderr, which tells the agent that the output was not checked but does not hide it. As with
+the guard, re-check the contract against the current Claude Code hooks documentation when Claude Code is
+upgraded, and after wiring it run one harmless call whose output matches a detector (for example `echo` of an
+obviously fake e-mail address) to see that the replacement arrives.
+
+What it costs: about 65 ms per call for a small output on a local store, about 150 ms for a 100 KB output;
+Python start-up and importing `confidential.py` are most of the first, the filter's regex passes most of the
+second. A store on another machine is a different matter; see "Where it runs".
+
+Limits specific to this hook:
+
+- **The command has already run.** The hook changes what the agent sees, not what happened: files written,
+  requests sent and secrets printed to a terminal or a log are as they were, and a recovery password that was
+  printed once still has to be rotated.
+- **Telemetry sees the original.** Claude Code records tool spans and analytics events with the original
+  output before the hook runs.
+- **Only stored values and known shapes are caught.** A secret that was never stored and has no detector
+  (a token in a format nobody wrote a detector for) passes. The built-in detectors include IBAN, e-mail,
+  phone-like numbers, addresses, long digit runs, money amounts and disk-encryption recovery passwords (eight
+  groups of six digits joined by hyphens).
+- **It over-blocks.** The digit-run and phone-like detectors fire on timestamps, large sizes and dates followed
+  by a number, so ordinary command output can be replaced. Narrow the matcher, or put `visible_kinds` in a
+  one-off task config, when that gets in the way.
+- **Only text.** An image a tool returns is not read; a value that is only in a picture is not caught.
+- **Claude Code decides what is replaceable.** A tool whose output the hook cannot rewrite (or a replacement
+  that does not validate) shows the original; this is why the wiring check above matters.
+
 ## Where it runs
 
 The scripts run on the machine that holds the store, and the local model must be on that machine's
@@ -153,6 +220,14 @@ localhost. When the store lives on another machine, the agent reaches it over `s
 `ssh host 'python3 ~/.claude/skills/confidential/scripts/confidential.py ingest FILE'`. The guard matches
 paths in the text of a command, so it covers an `ssh` command string too. The same holds for the other
 side: the leak filter runs where the output is produced, before it comes back over the connection.
+
+The output filter hook needs the store's values, so it has to run where the store is, or reach that machine.
+Over `ssh` a call costs roughly a second (a new Windows OpenSSH session measured at about 1.1 s for a no-op
+command, 0.8 s with a multiplexed connection, on a LAN with a round trip of a few milliseconds: the remote
+process start dominates, not the network). That is too slow to put in front of every tool call. For a store on
+another machine, either run the hook only for the tools and commands that can print a secret, or keep the
+filter reachable without starting a process per call (a small service on the store's machine, reached over a
+forwarded port). Detectors that need no store (recovery passwords, e-mail, IBAN) can run locally at any time.
 
 ## Limits
 
