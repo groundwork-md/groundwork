@@ -470,6 +470,12 @@ class Exec(Base):
         proc = self.run_cli("exec", "--", sys.executable, script)
         self.assertEqual((proc.returncode, proc.stdout.strip()), (0, "valid: True"))
 
+    def test_exec_prints_utf8_whatever_the_console_encoding_is(self):
+        script = self.write("arrow.py", "import sys\nsys.stdout.buffer.write('a \\u2192 b\\n'.encode('utf-8'))\n")
+        env = dict(os.environ, HOME=self.home, GWK_CONFIDENTIAL_CONFIG=self.config, PYTHONIOENCODING="ascii")
+        proc = subprocess.run([sys.executable, SCRIPT, "exec", "--", sys.executable, script], capture_output=True, env=env)
+        self.assertEqual((proc.returncode, proc.stdout), (0, "a \u2192 b\n".encode("utf-8")))
+
     def test_exec_filters_errors_and_keeps_the_exit_code(self):
         script = self.write("boom.py", "from confidential import value\nvalue('ACME_MISSING')\n")
         proc = self.run_cli("exec", "--", sys.executable, script)

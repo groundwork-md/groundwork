@@ -792,7 +792,17 @@ def build_parser():
     return p
 
 
+def _utf8_output():
+    """Print UTF-8 whatever the console's code page is. `exec` reads its command's output as UTF-8; on
+    Windows the default output encoding is the ANSI code page, where one character outside it (an arrow, an
+    emoji in a mail's title) raised UnicodeEncodeError and lost the whole filtered output."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def main(argv=None):
+    _utf8_output()
     args = build_parser().parse_args(argv)
     try:
         cfg = load_config(args.config)
