@@ -73,7 +73,10 @@ what is run.
 A recovery or seed phrase (a list of 12, 18 or 24 words that restores a wallet or an account) is
 worth more than any other value and is never extracted, stored or summarised. When a document looks
 like it holds one, ingestion stops, stores nothing and reports only that one was **found in
-`<file>`**. The person moves it out of the document themselves.
+`<file>`**. The person moves it out of the document themselves. The check does not depend on how
+the words are laid out: a run of words from a mnemonic list counts, and so does a page that
+carries a configured phrase such as "recovery phrase". A page of a scanned pile that looks like one
+is set aside for the person and never kept.
 
 ## Examples stay fictional
 

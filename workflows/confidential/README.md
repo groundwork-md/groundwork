@@ -53,6 +53,8 @@ work_dir         = "~/confidential/work"          # cache, key, set-aside files;
 wordlists        = ["~/confidential/common-words.txt"]   # the base ships none
 wordlist_deny    = ["~/confidential/names.txt"]
 label_only_words = ["example-word"]
+seed_wordlists   = ["~/confidential/mnemonic-words.txt"]   # the base ships none; see "Sort a pile of scans", step 4
+set_aside_words  = ["recovery phrase", "seed phrase"]       # a page that holds one is set aside as `seed-phrase`
 own_identities   = ["ACME_OWNER", "ACME_OWNER_2"]  # names of store entries
 year_range       = [1990, 2039]
 pdf_command      = ["python", "build_pdf.py", "{spec}", "{out}"]
@@ -75,6 +77,8 @@ pdf_command      = ["python", "build_pdf.py", "{spec}", "{out}"]
 | `wordlists` | for `redact`: files of common words, one per line, compared case-folded; the base ships none, and `redact` refuses without one |
 | `wordlist_deny` | optional files of words that are never kept, even when a list has them (names that are also common words); the deny list wins |
 | `label_only_words` | for `redact`: words (or phrases) whose presence on a page makes it label-only, like a `label_only` category |
+| `seed_wordlists` | for `redact` and `ingest`: files of the words of a mnemonic list (one per line, case-folded), the base ships none. With one, a run of 12 words or more that all belong to it is a suspected seed phrase, whatever the layout. Without one, only the line rule applies (12, 18 or 24 lowercase words on one line or one per line). A file that cannot be read, or that is empty, stops the run |
+| `set_aside_words` | for `redact`: words or phrases (case, umlauts and punctuation ignored) that, found in a page's text or in the category or title the model gave it, make the page `seed-phrase`. Not used by `ingest` |
 | `own_identities` | for `redact`: names of store entries that are the person's own (a person stored in two spellings: both names); `redact` refuses when it is empty or names a missing entry |
 | `name_leads` | for `redact`: words that introduce a name (honorifics, titles); the base ships none. The up to three capitalised words after one, on the same line, are replaced even when a word list has them |
 | `year_range` | `[first, last]`, default `[1990, 2039]`: the years `redact` leaves readable |
@@ -101,7 +105,8 @@ above the longest document you ingest.
    the summary and the title, the leak filter runs, and **only the filtered result is printed**:
    category, date, title, summary, and the names added or reused. For a `label_only` category only
    category and date are printed.
-3. **Stop conditions.** A document that looks like it holds a seed phrase is not read by the model,
+3. **Stop conditions.** A document that looks like it holds a seed phrase (the line rule, and the
+   word-list rule when `seed_wordlists` is set) is not read by the model,
    nothing is stored, and the output is `seed-phrase suspected in FILE`. If the model cannot be
    reached, nothing is stored and nothing derived from the file is printed.
 4. **Use the names.** Either
@@ -177,11 +182,32 @@ what the agent sees**. Nothing is added to the store in this mode; it is only re
 4. **Statuses.** `ok`; `label-only` (the page's category is in `label_only`, or it holds a word of
    `label_only_words`: the agent gets category, date, page marker and the list of token ids, no text,
    sender or title); `other-addressee`; `seed-phrase` (a page that looks like a seed phrase is never sent
-   to the model and nothing of it is kept: the record says only that); `blank`; `failed` (the model was
+   to the model and nothing of it is kept: the record says only that; see below); `blank`; `failed` (the model was
    unreachable, the reply was cut off or unusable, or a text or image command failed: nothing is derived
-   from the page, and the run stops calling the model after three failures in a row); and
+   from the page, and the run stops calling the model after three failures in a row; the record carries a
+   `reason` class, see below); and
    `withheld-by-filter` (every record passes the leak filter once more before it is written; a record
    that fails is replaced by this status with the count and the kinds, never retried with less).
+   **Failed pages.** The reason class is `<step>-<cause>`: the step is `source` (the file could not be
+   opened or split into pages), `transcription` or `fields`; the cause is `failed` (unreachable, a command
+   failed), `timeout`, `cut-off` or `unparsable` (the model's answer was not the expected JSON), e.g.
+   `fields-timeout`; pages left alone after three failures in a row are `skipped-after-failures`. It is
+   written to the record, to the source's progress line on stderr (`a.pdf: 5 pages; ok 4, failed 1 (page 3
+   fields-timeout)`), to a closing `failed by reason:` line, and to the `reasons` of the source in
+   `work_dir/index.json`; never any content of the page or of the model's answer. A page that keeps
+   failing is not retried for ever: the plan sets it aside (step 7).
+
+   **Seed phrases.** A page is `seed-phrase` when (a) its text is 12, 18 or 24 lowercase words laid out
+   one per line or on one line, or (b) with `seed_wordlists`, a run of 12 words or more in reading order
+   all belong to the list (digits, punctuation, case and numbering ignored, so two numbered words per
+   line, a table, capitals, a heading or a footer do not matter; a word that a cell border split in two
+   counts), or (c) one of `set_aside_words` is in its text, title or category. A run may hold up to two
+   single words that are not in the list (a misread word), never two in a row: a phrase of 12 with one
+   misread word still has 11 members and one interruption. Prose does not reach this (a run needs 10
+   list words in 12), but a list that holds everyday words raises the chance; judge the list you
+   configure on your own letters. A phrase split over two pages in halves under 10 words is not seen.
+   The cache keeps only `seed: true` for such a page, never its text; a page judged a seed phrase on a
+   later run, from a cache written earlier, loses its cached text and is not sent to the model.
 5. **Other people's documents.** The model names the page's addressee; it stays local. The script
    compares it with the stored values named in `own_identities`: all words of an own identity in it is
    `own`; another person with the same last name is `family` (sorted like the person's own; only an
@@ -193,19 +219,28 @@ what the agent sees**. Nothing is added to the store in this mode; it is only re
    model. A failed page is tried again. Delete a page's cache file to have it read again.
 7. **Plan and assemble.** The agent reads `DIR`, decides which pages form which document, and writes a
    plan: `{"documents": [{"pages": [{"source": "<file>", "page": 1}, ...], "folder": "a/b",
-   "name": "..."}], "dropped": [{"source": ..., "page": ..., "reason": "..."}]}`. Names may contain
+   "name": "..."}], "dropped": [{"source": ..., "page": ..., "reason": "..."}],
+   "set_aside": [{"source": ..., "page": ..., "reason": "..."}]}`. Names may contain
    `{{NAME}}`, which is filled locally. `confidential.py assemble PLAN --out DIR2` checks the plan and
    builds nothing unless **all** of it holds: every page exists; a page is used once, unless the later
-   use says `"reuse": true`; every page of every source of the last `redact` run is placed or dropped
-   with a reason; no page failed in `redact`; no source changed since; no folder or name leaves `DIR2`
+   use says `"reuse": true`; every page of every source of the last `redact` run is **exactly one of**
+   placed, dropped with a reason, set aside by the plan with a reason, or held back by its status
+   (`other-addressee`, `seed-phrase`; the plan does not list those); a page that failed in `redact` is
+   set aside, never placed and never dropped (nobody read it; the person sees it), otherwise the plan is
+   refused with the source, the page number and the reason class; a source that failed as a whole has no
+   pages and refuses every plan until `redact` is run again; no source changed since; no folder or name leaves `DIR2`
    (which may lie anywhere except in the store's folder, `work_dir` or the `--out` of the redact run);
    no destination exists or repeats; the last `redact` run ran to its end. Each document is then built
    with `pdf_command` and the command prints a verdict and a page count per document, never a name. It
    writes `DIR2/manifest.json`: per document its path as the plan gave it (placeholders unfilled), page
    count, size, SHA-256 of the built file (lowercase base32, since hex often holds nine digits in a row,
    which the filter reads as a number) and `ok` or `failed`, filtered like a record. **The agent reads
-   the manifest and never opens a built document.** Pages with `other-addressee` (and `seed-phrase`) cannot be placed by a
-   plan: they are written, one file per source, into `work_dir/set-aside/` for the person to deal with.
+   the manifest and never opens a built document.** Pages held back by status or set aside by the plan are written, **one file per source**
+   (`work_dir/set-aside/<source>.pdf`, its pages in source order), for the person to deal with. The
+   manifest counts them (`set_aside.files`, `pages`, `by_plan`) and lists each page with its file, its
+   position in that file, who set it aside (`status` or `plan`) and its reason (`held back: <status>`, or
+   the plan's text, which passes the leak filter like a record). Put no value in a reason: say "page of
+   credentials", not what is on it. The agent never opens the files.
 
 `confidential.py filter` reads stdin and echoes it or prints `BLOCKED: n matches (kinds: ...)` and exits
 1; use it on anything else that is about to be shown to the agent. `confidential.py store list` shows
