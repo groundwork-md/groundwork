@@ -390,6 +390,7 @@ def detect(text, extra=()):
 
 MNEMONIC_MIN = 12  # shortest phrase: words in the run, interruptions included
 MNEMONIC_GAPS = 2  # misread words a run may hold, each between two list words
+MNEMONIC_LABEL = 6  # a word outside the list that occurs this often on a page is a label ("Word 1:"), not an interruption
 
 
 def _layout_seed(text):
@@ -411,8 +412,14 @@ def _mnemonic_run(text, words):
     """True when, in reading order and whatever the layout, a run of MNEMONIC_MIN words or more belongs to WORDS
     (a set of folded words). Digits, punctuation and case are ignored. A run may hold up to MNEMONIC_GAPS single
     words that are not in the list (a misread word, a numbering letter), never two in a row. A non-member that
-    makes a list word together with the word after it (a cell border that split a word) counts as one member."""
+    makes a list word together with the word after it (a cell border that split a word) counts as one member.
+    A word outside the list that occurs MNEMONIC_LABEL times or more on the page is a label that repeats before
+    each phrase word ("Word #1:", "Recovery word 1:"): it is skipped before the run is counted."""
     tokens = [fold(t) for t in _letters(text)]
+    seen = {}
+    for t in tokens:
+        seen[t] = seen.get(t, 0) + 1
+    tokens = [t for t in tokens if t in words or seen[t] < MNEMONIC_LABEL]
     members, gaps, pending, i = 0, 0, False, 0
     while i < len(tokens):
         joined = tokens[i] not in words and i + 1 < len(tokens) and tokens[i] + tokens[i + 1] in words

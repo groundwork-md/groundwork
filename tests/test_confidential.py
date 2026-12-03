@@ -1815,6 +1815,32 @@ class SeedWordList(unittest.TestCase):
             self.assertFalse(self.check(text))
             self.assertFalse(confidential.seed_phrase_suspected(text, self.WORDS))
 
+    def labelled(self, label, count=12, head="Recovery sheet", foot="Never share"):
+        lines = [f"{label} {i}: {w}" for i, w in enumerate(MNEMONIC[:count], 1)]
+        return "\n".join([head] + lines + [foot])
+
+    def test_a_label_before_every_word_does_not_break_the_run(self):
+        for label in ("Word #", "Wort", "Recovery word", "WORT NR."):
+            text = self.labelled(label)
+            self.assertFalse(confidential._layout_seed(text), label)
+            self.assertTrue(self.check(text), label)
+
+    def test_a_label_does_not_pay_for_a_short_list_or_for_misreads_beyond_the_rule(self):
+        self.assertFalse(self.check(self.labelled("Word", count=11)))
+        three = self.labelled("Word").replace("tivek", "xxqz").replace("gavit", "yyqz").replace("kovat", "zzqz")
+        self.assertFalse(self.check(three))
+
+    def test_prose_with_a_much_repeated_ordinary_word_is_not_a_phrase(self):
+        english = ("The notice says the bank will pay the amount after the account is checked. The bank may add the "
+                   "fee, but the answer about the fee is clear: the bank cannot act before the date, and the "
+                   "letter above is also the proof that the age of the account is not in doubt. The end.")
+        german = ("Die Bank prueft die Zahlung. Die Antwort auf die Frage ist, dass die Bank die Gebuehr nicht vor "
+                  "dem Datum bucht, auch wenn die Art der Zahlung about die Konten geaendert wird. Die Bank "
+                  "schreibt die Kundin an, sobald die Buchung all die Posten umfasst, die almost fertig sind.")
+        for text in (english, german):
+            self.assertGreaterEqual(max(text.lower().split().count(w) for w in ("the", "die")), confidential.MNEMONIC_LABEL)
+            self.assertFalse(self.check(text))
+
     def test_without_a_list_only_the_line_rule_applies(self):
         text = "\n".join(f"{i}. {MNEMONIC[i - 1]} {i + 1}. {MNEMONIC[i]}" for i in range(1, 12, 2))
         self.assertFalse(confidential.seed_phrase_suspected(text))

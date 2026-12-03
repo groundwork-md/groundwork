@@ -201,8 +201,9 @@ what the agent sees**. Nothing is added to the store in this mode; it is only re
    one per line or on one line, or (b) with `seed_wordlists`, a run of 12 words or more in reading order
    all belong to the list (digits, punctuation, case and numbering ignored, so two numbered words per
    line, a table, capitals, a heading or a footer do not matter; a word that a cell border split in two
-   counts), or (c) one of `set_aside_words` is in its text, title or category. A run may hold up to two
-   single words that are not in the list (a misread word), never two in a row: a phrase of 12 with one
+   counts), or (c) one of `set_aside_words` is in its text, title or category. A word outside the list that occurs six times or more on the page is a label
+   ("Word #1:", "Wort 1:", "Recovery word 1:") and is skipped before the run is counted; a run may hold up to two
+   other single words that are not in the list (a misread word), never two in a row: a phrase of 12 with one
    misread word still has 11 members and one interruption. Prose does not reach this (a run needs 10
    list words in 12), but a list that holds everyday words raises the chance; judge the list you
    configure on your own letters. A phrase split over two pages in halves under 10 words is not seen.
