@@ -389,8 +389,10 @@ def detect(text, extra=()):
 
 
 MNEMONIC_MIN = 12  # shortest phrase: words in the run, interruptions included
-MNEMONIC_GAPS = 2  # misread words a run may hold, each between two list words
-MNEMONIC_LABEL = 6  # a word outside the list that occurs this often on a page is a label ("Word 1:"), not an interruption
+MNEMONIC_GAPS = 1  # misread words a run may hold: one single word between two list words
+MNEMONIC_LABEL = 10  # a label of 1 to 3 words that stands this often between two list words (see _mnemonic_run)
+MNEMONIC_LABEL_WORDS = 3
+MNEMONIC_CHAIN = 8  # a label must stand this many times in a row, one list word apart
 
 
 def _layout_seed(text):
@@ -411,34 +413,56 @@ def _layout_seed(text):
 def _mnemonic_run(text, words):
     """True when, in reading order and whatever the layout, a run of MNEMONIC_MIN words or more belongs to WORDS
     (a set of folded words). Digits, punctuation and case are ignored. A run may hold up to MNEMONIC_GAPS single
-    words that are not in the list (a misread word, a numbering letter), never two in a row. A non-member that
-    makes a list word together with the word after it (a cell border that split a word) counts as one member.
-    A word outside the list that occurs MNEMONIC_LABEL times or more on the page is a label that repeats before
-    each phrase word ("Word #1:", "Recovery word 1:"): it is skipped before the run is counted."""
+    words that are not in the list (a misread word), never two in a row. A non-member that makes a list word
+    together with the word after it (a cell border that split a word) counts as one member.
+    A label that stands before each phrase word ("Word #1:", "Recovery word 1:") would break every run, so a
+    stretch of 1 to MNEMONIC_LABEL_WORDS words outside the list that stands between two list words, in exactly
+    that form, MNEMONIC_LABEL times or more on the page, is not an interruption at those places. A frequent
+    word is removed nowhere else: in prose a stretch of that kind between two list words is rare, and the run
+    still needs MNEMONIC_MIN list words with at most MNEMONIC_GAPS other words between them."""
     tokens = [fold(t) for t in _letters(text)]
-    seen = {}
-    for t in tokens:
-        seen[t] = seen.get(t, 0) + 1
-    tokens = [t for t in tokens if t in words or seen[t] < MNEMONIC_LABEL]
-    members, gaps, pending, i = 0, 0, False, 0
+    flags, i = [], 0  # True: a list word; else the token that is not
     while i < len(tokens):
         joined = tokens[i] not in words and i + 1 < len(tokens) and tokens[i] + tokens[i + 1] in words
-        if tokens[i] in words or joined:
-            i += 1 + joined
+        flags.append(True if tokens[i] in words or joined else tokens[i])
+        i += 1 + joined
+    stretches, seen = [], {}  # (start, end, form) of each stretch of non-members between two list words
+    start = None
+    for n, f in enumerate(flags + [True]):
+        if f is True:
+            if start is not None and 0 < n - start <= MNEMONIC_LABEL_WORDS and start > 0:
+                form = tuple(flags[start:n])
+                stretches.append((start, n, form))
+                seen[form] = seen.get(form, 0) + 1
+            start = n + 1
+    # a label stands before every phrase word: it is one of a chain of the same form, one list word apart
+    at = {(a, b): form for a, b, form in stretches}
+    skip = set()
+    for (a, b), form in at.items():
+        if seen[form] < MNEMONIC_LABEL or at.get((a - 1 - len(form), a - 1)) == form:
+            continue  # not frequent, or not the first of its chain
+        chain, (x, y) = [(a, b)], (a, b)
+        while at.get((y + 1, y + 1 + len(form))) == form:
+            x, y = y + 1, y + 1 + len(form)
+            chain.append((x, y))
+        if len(chain) >= MNEMONIC_CHAIN:
+            skip.update(n for x, y in chain for n in range(x, y))
+    members, gaps, pending = 0, 0, False
+    for n, f in enumerate(flags):
+        if n in skip:
+            continue
+        if f is True:
             if pending and gaps == MNEMONIC_GAPS:
-                members, gaps = 0, 0  # a third interruption: the run so far ends here
+                members, gaps = 0, 0  # one interruption too many: the run so far ends here
             elif pending:
                 gaps += 1
             members, pending = members + 1, False
             if members + gaps >= MNEMONIC_MIN:
                 return True
+        elif pending or not members:
+            members, gaps, pending = 0, 0, False  # two in a row, or no run yet
         else:
-            i += 1
-            if pending or not members:
-                members, gaps = 0, 0  # two in a row, or no run yet
-                pending = False
-            else:
-                pending = True
+            pending = True
     return False
 
 

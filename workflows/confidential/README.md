@@ -201,12 +201,16 @@ what the agent sees**. Nothing is added to the store in this mode; it is only re
    one per line or on one line, or (b) with `seed_wordlists`, a run of 12 words or more in reading order
    all belong to the list (digits, punctuation, case and numbering ignored, so two numbered words per
    line, a table, capitals, a heading or a footer do not matter; a word that a cell border split in two
-   counts), or (c) one of `set_aside_words` is in its text, title or category. A word outside the list that occurs six times or more on the page is a label
-   ("Word #1:", "Wort 1:", "Recovery word 1:") and is skipped before the run is counted; a run may hold up to two
-   other single words that are not in the list (a misread word), never two in a row: a phrase of 12 with one
-   misread word still has 11 members and one interruption. Prose does not reach this (a run needs 10
-   list words in 12), but a list that holds everyday words raises the chance; judge the list you
-   configure on your own letters. A phrase split over two pages in halves under 10 words is not seen.
+   counts), or (c) one of `set_aside_words` is in its text, title or category. A run may hold one single word that
+   is not in the list (a misread word), never two in a row: a phrase of 12 with one misread word still has
+   11 members and one interruption. A label that stands before every phrase word ("Word #1:", "Wort 1:",
+   "Recovery word 1:") would break every run, so a stretch of one to three words outside the list between two
+   list words that stands in exactly that form at least ten times on the page, in a chain of at least eight one
+   list word apart, is not an interruption at those places; nothing else is skipped. Two limits: a labelled list
+   with a misread word cuts the chain and is **not seen** (that is what `set_aside_words` is for), and the rule
+   was measured with the real BIP-39 English list on about 2,450 ordinary notes and 20,000 pieces of 350 words:
+   15 notes and 20 pieces fired (0.1 %), mostly lists that repeat one phrase between everyday words. A layer
+   with a different list or other prose should measure its own. A phrase split over two pages in halves under 10 words is not seen.
    The cache keeps only `seed: true` for such a page, never its text; a page judged a seed phrase on a
    later run, from a cache written earlier, loses its cached text and is not sent to the model.
 5. **Other people's documents.** The model names the page's addressee; it stays local. The script

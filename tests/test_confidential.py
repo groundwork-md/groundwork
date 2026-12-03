@@ -1797,16 +1797,14 @@ class SeedWordList(unittest.TestCase):
         words[3:5] = ["que", "lm", "dri", "sk"]
         self.assertTrue(self.check(" | ".join(words)))
 
-    def test_up_to_two_single_misread_words_are_tolerated(self):
-        one = MNEMONIC[:5] + ["xxqz"] + MNEMONIC[6:]
-        two = MNEMONIC[:2] + ["xxqz"] + MNEMONIC[3:7] + ["yyqz"] + MNEMONIC[8:]
-        self.assertTrue(self.check(" ".join(one)))
-        self.assertTrue(self.check(" ".join(two)))
+    def test_one_single_misread_word_is_tolerated(self):
+        for at in (1, 5, 10):
+            self.assertTrue(self.check(" ".join(MNEMONIC[:at] + ["xxqz"] + MNEMONIC[at + 1:])), at)
 
-    def test_two_in_a_row_or_a_third_interruption_or_eleven_words_do_not_count(self):
+    def test_two_in_a_row_or_a_second_interruption_or_eleven_words_do_not_count(self):
         self.assertFalse(self.check(" ".join(MNEMONIC[:5] + ["xxqz", "yyqz"] + MNEMONIC[7:])))
-        three = [("xxqz" if i in (2, 5, 8) else w) for i, w in enumerate(MNEMONIC)]
-        self.assertFalse(self.check(" ".join(three)))
+        two = [("xxqz" if i in (2, 8) else w) for i, w in enumerate(MNEMONIC)]
+        self.assertFalse(self.check(" ".join(two)))
         self.assertFalse(self.check(" ".join(MNEMONIC[:11])))
         self.assertFalse(self.check(" ".join(MNEMONIC[:6]) + "\n\n" + "xxqz yyqz " + " ".join(MNEMONIC[6:11])))
 
@@ -1825,10 +1823,23 @@ class SeedWordList(unittest.TestCase):
             self.assertFalse(confidential._layout_seed(text), label)
             self.assertTrue(self.check(text), label)
 
+    def test_two_labelled_words_per_line_and_a_misread_at_the_end(self):
+        pairs = [f"Word {i}: {MNEMONIC[i - 1]}   Word {i + 1}: {MNEMONIC[i]}" for i in range(1, 12, 2)]
+        self.assertTrue(self.check("Recovery sheet\n" + "\n".join(pairs) + "\nNever share"))
+
+    def test_a_labelled_list_with_a_misread_word_is_a_known_miss(self):
+        # the misread word cuts the chain of labels; `set_aside_words` is the net for this layout
+        self.assertFalse(self.check(self.labelled("Word").replace("kovat", "xxqz")))
+
+    def test_a_label_form_that_is_frequent_but_not_a_chain_is_no_label(self):
+        scattered = " ".join(f"{a} the {b} the {c} xxqz" for a, b, c in zip(MNEMONIC[0:3], MNEMONIC[3:6], MNEMONIC[6:9]))
+        text = scattered + (" all the art is clear." * 12) + " " + " ".join(MNEMONIC[:4]) + " the " + " ".join(MNEMONIC[4:8])
+        self.assertFalse(self.check(text))
+
     def test_a_label_does_not_pay_for_a_short_list_or_for_misreads_beyond_the_rule(self):
         self.assertFalse(self.check(self.labelled("Word", count=11)))
-        three = self.labelled("Word").replace("tivek", "xxqz").replace("gavit", "yyqz").replace("kovat", "zzqz")
-        self.assertFalse(self.check(three))
+        two = self.labelled("Word").replace("tivek", "xxqz").replace("hulop", "yyqz")  # a known miss, see the README
+        self.assertFalse(self.check(two))
 
     def test_prose_with_a_much_repeated_ordinary_word_is_not_a_phrase(self):
         english = ("The notice says the bank will pay the amount after the account is checked. The bank may add the "
