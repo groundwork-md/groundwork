@@ -48,6 +48,14 @@ detectors     = [
   # a layer adds the formats of its own jurisdiction; the base stays neutral
   { kind = "case-ref", regex = "ACME-\\d{6}" },
 ]
+# only for sorting a pile of scans (the process step "Sort a pile of scans")
+work_dir         = "~/confidential/work"          # cache, key, set-aside files; denied by the guard
+wordlists        = ["~/confidential/common-words.txt"]   # the base ships none
+wordlist_deny    = ["~/confidential/names.txt"]
+label_only_words = ["example-word"]
+own_identities   = ["ACME_OWNER", "ACME_OWNER_2"]  # names of store entries
+year_range       = [1990, 2039]
+pdf_command      = ["python", "build_pdf.py", "{spec}", "{out}"]
 ```
 
 | key | meaning |
@@ -62,7 +70,14 @@ detectors     = [
 | `label_only` | document categories whose summary is withheld |
 | `visible_kinds` | kinds (stored values and detector hits, e.g. `money`) that `filter`, `exec` and `ingest` let through; set only in a one-off task config, after the person agreed that the agent may see them. Default: none |
 | `detectors` | extra `{kind, regex}` findings, matched in ingestion and in the filter |
-| `timeout_s` | for the model, the text command and `exec` |
+| `timeout_s` | for the model, the text command, the PDF command and `exec` |
+| `work_dir` | for `redact` and `assemble`: the cache of raw transcriptions, the HMAC key, the set-aside files; the guard denies every command that names it |
+| `wordlists` | for `redact`: files of common words, one per line, compared case-folded; the base ships none, and `redact` refuses without one |
+| `wordlist_deny` | optional files of words that are never kept, even when a list has them (names that are also common words); the deny list wins |
+| `label_only_words` | for `redact`: words (or phrases) whose presence on a page makes it label-only, like a `label_only` category |
+| `own_identities` | for `redact`: names of store entries that are the person's own (a person stored in two spellings: both names); `redact` refuses when it is empty or names a missing entry |
+| `year_range` | `[first, last]`, default `[1990, 2039]`: the years `redact` leaves readable |
+| `pdf_command` | for `assemble`: argv template that builds one PDF; `{spec}` is a JSON file `{"pages": [{"path": ..., "page": n}]}` (page numbers count from 1), `{out}` the PDF to write |
 | `request_options` | optional table merged into the model request, for runtime switches such as turning off a model's reasoning mode (`reasoning_effort = "none"`); it may not set `model`, `messages` or `response_format` |
 
 Two runtime defaults matter. A model with a reasoning mode can spend its whole output budget
@@ -105,6 +120,76 @@ above the longest document you ingest.
    attachments named as they will be attached, a short note on what to expect), and move the task
    folder to the basket once the archive copies are confirmed. A result is never only a chat message.
 
+### Sort a pile of scans: `redact` and `assemble`
+
+A person scans a pile of paper with a phone: several documents in one file, one document over
+several files, no useful file names. The agent reasons better than the local model and should do the
+sorting (which pages form one document, which folder, which name), but may never see a value. For that
+there is a second mode in which **the local model transcribes and labels, and a fixed program decides
+what the agent sees**. Nothing is added to the store in this mode; it is only read.
+
+1. **Configure** `work_dir`, `wordlists` (and optionally `wordlist_deny`, `label_only_words`),
+   `own_identities` and, for the second step, `pdf_command` (table above). Add the person's own name
+   (and the names of the household, if their post is to be sorted too) to the store first.
+2. **Redact:** `confidential.py redact PATH... --out DIR`. `PATH` is a scan file or a folder of them
+   (images, text, and PDFs through `text_command` or `image_command`). `DIR` is the only place the
+   agent reads; it may not lie in the store's folder, in `output_dir` or in `work_dir`, and `work_dir` may
+   not lie in it (the command refuses, exit 2). Per page the local model **only transcribes** (as
+   `ingest` does) and fills a few labelled fields: category, date, sender, title, language, the
+   addressee and whether a letterhead is present. A deterministic step then decides, **by default deny**,
+   what is left of the text:
+   - a stored value becomes its `{{NAME}}`; detector hits (the base's and the layer's) become typed
+     tokens;
+   - of everything else **a word is kept only when it is in a configured common-word list** and no
+     deny list, no word of any stored value and no stored value inside it forbids it; every other word
+     and **every run of digits** becomes a token (`[word:abcdefgh]`, `[num:...]`, `[mix:...]`,
+     `[sym:...]`); no partial value and no mask with real characters remains;
+   - **a token is a kind and eight letters of a keyed hash** (HMAC-SHA-256, a random key made once
+     per work directory and kept there) over a normalised form: case, umlauts, accents, spacing and
+     punctuation folded, digit groups joined (`12 345` and `12345` meet). The same value gives the
+     same token on every page and in every file of a work directory, so the agent can **join the pages
+     of a split document by matching tokens**; another work directory gives other tokens, and an id
+     cannot be computed without the key;
+   - **two things stay readable among the digits:** a year in `year_range` standing alone, and inside
+     a recognised date, which becomes `[date:2024:abcdefgh]` (the year, then the id; no year when it lies
+     outside the range, so a date of birth carries at most its year). A page marker (`Seite 2 von 3`,
+     `Page 2 of 3`, `Blatt 2`, or `2/3` alone on a line, within the first or last three lines) is taken out
+     of the text as `[page]` and given as the field `page_marker: {"number": 2, "of": 3}`.
+   Each page becomes one line of `DIR/records.jsonl` (with `DIR/index.json` for the counts): source
+   file name, page and page count, status, category, date, sender, title, the addressee class, the page
+   marker, language, joining flags (a rule decides whether the text starts or ends mid-sentence and
+   whether a salutation, a closing or a signature line is present; only the letterhead is the model's
+   word; each flag says `by`), the redacted text with its line breaks, the tokens with their counts, and
+   counts of characters, kept and replaced words and replaced numbers. The command's own output is
+   counts and statuses.
+4. **Statuses.** `ok`; `label-only` (the page's category is in `label_only`, or it holds a word of
+   `label_only_words`: the agent gets category, date, page marker and the list of token ids, no text,
+   sender or title); `other-addressee`; `seed-phrase` (a page that looks like a seed phrase is never sent
+   to the model and nothing of it is kept: the record says only that); `blank`; `failed` (the model was
+   unreachable, the reply was cut off or unusable, or a text or image command failed: nothing is derived
+   from the page, and the run stops calling the model after three failures in a row); and
+   `withheld-by-filter` (every record passes the leak filter once more before it is written; a record
+   that fails is replaced by this status with the count and the kinds, never retried with less).
+5. **Other people's documents.** The model names the page's addressee; it stays local. The script
+   compares it with the stored values named in `own_identities`: all words of an own identity in it is
+   `own`; another person with the same last name is `family` (sorted like the person's own); anyone
+   else is `other`; none found is `none` (redacted like any page). A page with `other` is **withheld
+   entirely**: status only.
+6. **Resume.** The raw transcriptions and the model's labels are cached in `work_dir` per file and
+   page, so a run of hours can be interrupted, continued, and redone with another word list without the
+   model. A failed page is tried again. Delete a page's cache file to have it read again.
+7. **Plan and assemble.** The agent reads `DIR`, decides which pages form which document, and writes a
+   plan: `{"documents": [{"pages": [{"source": "<file>", "page": 1}, ...], "folder": "a/b",
+   "name": "..."}], "dropped": [{"source": ..., "page": ..., "reason": "..."}]}`. Names may contain
+   `{{NAME}}`, which is filled locally. `confidential.py assemble PLAN --out DIR2` checks the plan and
+   builds nothing unless **all** of it holds: every page exists; a page is used once, unless the later
+   use says `"reuse": true`; every page of every source of the last `redact` run is placed or dropped
+   with a reason; no page failed in `redact`; no source changed since; no folder or name leaves `DIR2`
+   (which must lie in `output_dir`, where the agent cannot read); no destination exists or repeats.
+   Each document is then built with `pdf_command` and the command prints a verdict and a page count
+   per document, never a name. Pages with `other-addressee` (and `seed-phrase`) cannot be placed by a
+   plan: they are written, one file per source, into `work_dir/set-aside/` for the person to deal with.
+
 `confidential.py filter` reads stdin and echoes it or prints `BLOCKED: n matches (kinds: ...)` and exits
 1; use it on anything else that is about to be shown to the agent. `confidential.py store list` shows
 names, kinds and shapes only, and never a value. `store add` and `store remove` are for the person; the
@@ -113,10 +198,11 @@ agent may use `store list` and `store rename`.
 ## The guard hook
 
 `claude/skills/confidential/hooks/guard.py` is a Claude Code `PreToolUse` hook. It denies a Bash,
-Read, Edit, Write, Grep, Glob or NotebookEdit call whose input names the configured `store` or
-`output_dir` (case-insensitive, either slash style), and a Grep or Glob that starts above them. The one
-exception is a Bash command that runs the skill's own `confidential.py` with an allowed subcommand and
-names only `output_dir`. A broken config makes it print a notice and let the call through instead of
+Read, Edit, Write, Grep, Glob or NotebookEdit call whose input names the configured `store`,
+`output_dir` or `work_dir` (case-insensitive, either slash style), and a Grep or Glob that starts above
+them. The one exception is a Bash command that runs the skill's own `confidential.py` with an allowed
+subcommand (`ingest`, `redact`, `assemble`, `filter`, `render`, `exec`, `config`, `store list|rename`) and
+names only `output_dir`; **no command may name `work_dir`**. A broken config makes it print a notice and let the call through instead of
 blocking every tool.
 
 Wire it in the layer's Claude Code settings file, `settings.json` in its `claude/` directory (JSON has no comments, so the notes follow the block):
@@ -156,6 +242,25 @@ side: the leak filter runs where the output is produced, before it comes back ov
 
 ## Limits
 
+- **Redacted pages are not value-free, only value-poor.** A kept common word still tells its topic
+  ("reminder", "termination", a diagnosis, if a list has it): choose the list for what the agent may
+  know, and put sensitive vocabulary on the deny list or in `label_only_words`. The agent also sees
+  the shape of the text: lengths, line breaks, how often a token returns, which tokens meet on which
+  pages, and a sender and title the model wrote. Sender and title are not word-list filtered (the
+  agent needs them to name a file); they lose stored values, numbers, denied words and the
+  addressee's words, and nothing else.
+- A year, and any four-digit number that falls in `year_range` and stands alone (a house number, a
+  PIN that is not stored), stays readable. Store a PIN to have it replaced.
+- A page whose addressee the model did not find (`none`) is shown redacted like any page, including a
+  page that belongs to another person. A wrong addressee from a weak model sends a page to the set-aside
+  folder (safe) or, for a name that merely shares a last name, sorts it like the person's own
+  (`family`); a company that shares a last name counts as `family` too.
+- The agent sees the file names it writes into a plan and the names of the scan files (unless a name fails
+  the filter, when it is replaced). A stored value inside a name chosen as `{{NAME}}` is filled only
+  locally.
+- The guard keeps the agent out of the store, `output_dir` and `work_dir`, not out of the folder with the
+  scans: keep that folder outside what the agent is told to read.
+- `assemble` uses the sources of the last `redact` run only.
 - The guard and the filter catch **accidents**, not a hostile agent: commands run as the user
   (`standards/philosophy/confidential-values-stay-local.md`).
 - The filter ignores stored values shorter than four characters (they would block everything) and

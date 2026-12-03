@@ -19,6 +19,13 @@ feature is opt-in: a layer that does not enable it changes nothing.
 - **Document type and date.** For categories a layer marks label-only, nothing else.
 - **A summary that already uses placeholders:** "Notice to `{{ACME_TAXPAYER}}` about a payment to
   `{{ACME_IBAN}}`".
+- **A redacted page** when many scans are sorted at once: stored values as their placeholders, detector
+  hits and every other word or number as a **stable token** (a kind and a short id from a keyed hash, so
+  the same value is the same token on every page), and only words from a configured common-word list
+  and years left readable. The deny step is deterministic and **default deny**: a weak local model
+  transcribes and labels, and never decides what is shown. Pages that belong to other people are
+  withheld entirely. A token is not a value, and an id cannot be computed without the key that stays on
+  the machine.
 
 ## What the agent must never see
 

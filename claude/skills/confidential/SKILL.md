@@ -16,6 +16,9 @@ process is `workflows/confidential/README.md`; the principle is
 - Never read the store or the output directory, by any tool; the guard hook will deny it. Never put a
   value in a command argument.
 - Never try to get around `BLOCKED: n matches (...)`. Report it and change what you print.
+- To sort a pile of scans you read **only** the `--out` folder of `redact` (`records.jsonl`): redacted
+  pages with stable tokens such as `[word:abcdefgh]`. A token is not a value; never try to guess one,
+  and never open the scan files, the output directory or the work directory.
 - If ingest says `seed-phrase suspected in FILE`, tell the user to move it out of that document
   themselves. Do not retry.
 
@@ -26,6 +29,8 @@ process is `workflows/confidential/README.md`; the principle is
 | to | run |
 | --- | --- |
 | learn what a document is | `C ingest FILE` -> category, date, title, a summary with `{{NAME}}` placeholders, names added or reused (label-only categories: category and date only) |
+| sort a pile of scans | `C redact PATH... --out DIR`, then read `DIR/records.jsonl` (one JSON record per page: status, category, date, sender, title, addressee class, page marker, joining flags, redacted text, tokens); join pages by shared tokens and by page markers; a page with status `other-addressee` is withheld, `label-only` has no text |
+| build the sorted documents | write a plan (documents with pages, folder and name, `dropped` pages with a reason; names may use `{{NAME}}`), then `C assemble PLAN --out DIR2` (inside `output_dir`) -> a verdict and page count per document; set-aside pages are written for the user, not placed |
 | see what is stored | `C store list` -> names, kinds, shapes |
 | rename a stored value | `C store rename OLD NEW` |
 | fill a form | write a template with `{{NAME}}`, then `C render TEMPLATE [OUT]` -> `wrote <path>; filled n; missing: [names]`; the user opens the output directory |
