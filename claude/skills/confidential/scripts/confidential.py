@@ -39,7 +39,8 @@ MIN_MATCH = 4  # a stored value shorter than this is not matched by the filter (
 
 KEYS = {"enabled", "endpoint", "model", "store", "output_dir", "store_backend", "text_command",
         "label_only", "detectors", "timeout_s", "request_options", "image_command", "visible_kinds",
-        "work_dir", "wordlists", "wordlist_deny", "label_only_words", "own_identities", "year_range", "pdf_command"}
+        "work_dir", "wordlists", "wordlist_deny", "label_only_words", "own_identities", "year_range", "pdf_command",
+        "name_leads"}
 EXIT_BLOCKED, EXIT_USAGE, EXIT_SEED, EXIT_MODEL = 1, 2, 3, 4
 
 
@@ -108,13 +109,13 @@ def load_config(config_path=None):
            "text_command": [], "label_only": [], "detectors": [], "timeout_s": 120,
            "request_options": {}, "image_command": [], "visible_kinds": [], "work_dir": "", "wordlists": [],
            "wordlist_deny": [], "label_only_words": [], "own_identities": [], "year_range": [1990, 2039],
-           "pdf_command": []}
+           "pdf_command": [], "name_leads": []}
     cfg.update(raw)
     cfg["_source"] = source
     for key in ("store", "output_dir", "work_dir"):
         if cfg[key]:
             cfg[key] = absolute(cfg[key])
-    for key in ("wordlists", "wordlist_deny", "label_only_words", "own_identities", "pdf_command"):
+    for key in ("wordlists", "wordlist_deny", "label_only_words", "own_identities", "pdf_command", "name_leads"):
         if not isinstance(cfg[key], list) or not all(isinstance(v, str) for v in cfg[key]):
             raise UserError(f"{key} must be a list of strings")
     cfg["wordlists"], cfg["wordlist_deny"] = ([absolute(p) for p in cfg[k]] for k in ("wordlists", "wordlist_deny"))
@@ -296,10 +297,14 @@ def _numeric(s):
     return re.fullmatch(r"[\d\s.,/+()'-]+", s) is not None
 
 
+def is_person(entry):
+    kind = entry.get("kind", "")
+    return kind == "name" or kind.startswith("person")
+
+
 def name_parts(entry):
     """The words of a stored person's name (4+ letters), each of which identifies them on its own."""
-    kind = entry.get("kind", "")
-    if kind != "name" and not kind.startswith("person"):
+    if not is_person(entry):
         return []
     return [w for w in re.findall(r"[^\W\d_]+", entry["value"]) if len(w) >= MIN_MATCH]
 
@@ -667,13 +672,14 @@ def cmd_ingest(cfg, args):
 #: The only characters that may survive outside a letter or digit token: short runs of these.
 SAFE_PUNCT = frozenset(".,;:!?-–—()\"'„“”‚‘’/%&")
 ID_LEN = 8  # letters only, so that an id never looks like a number to a detector
+LEAD_GAPS = (" ", ". ", ".")  # between a lead and the word after it
+RUN_GAPS = (" ", "-", ", ", ". ")  # between the words of one capitalised run
 NUM_SEPARATORS = frozenset(" -/'.")  # between digit groups of one number: "12 345", "12-345", "12.345"
 FIELD_MAX = {"sender": 60, "title": 80}
 MAX_FAILURES_IN_A_ROW = 3
 HELD_BACK = ("other-addressee", "seed-phrase")  # pages a plan cannot place
 RECORD_STATUSES = ("ok", "label-only", "other-addressee", "seed-phrase", "blank", "failed", "withheld-by-filter")
-SENTINEL_SPLIT = re.compile("([a-z]+)")
-SENTINEL_RX = re.compile("([a-z]+)")
+SENTINEL_RX = re.compile("\ue000([a-z]+)\ue001")
 _FOLD = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue"})  # a, o, u with umlaut; casefold maps ss itself
 
 _MONTHS = {"jan": 1, "januar": 1, "january": 1, "feb": 2, "februar": 2, "february": 2, "mär": 3, "mrz": 3,
@@ -690,6 +696,8 @@ DATE_PATTERNS = [
      lambda g: (g[2], _MONTHS[g[1].casefold()], g[0])),
     (re.compile(r"(?<![\w])(" + _MONTH_RX + r")\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})(?!\d)", re.I),
      lambda g: (g[2], _MONTHS[g[0].casefold()], g[1])),
+    # month and year ("03/2024"): not part of a longer number, so "31.02.2024" and "1.1.1985" are left alone
+    (re.compile(r"(?<!\d)(?<!\d[./ -])(0?[1-9]|1[0-2])[./-](\d{4})(?!\d)(?![./ -]\d)"), lambda g: (g[1], g[0], None)),
 ]
 BIRTH_RX = re.compile(r"\bgeb\b|geboren|geburt|\bborn\b|birth|\bdob\b", re.I)
 MARK_WORD_RX = re.compile(r"(?<![^\W\d_])(?:seite|page|blatt|bl\.|s\.)\s*(\d{1,3})(?:\s*(?:von|of|/)\s*(\d{1,3}))?(?!\d)",
@@ -714,6 +722,13 @@ FIELDS_PROMPT = (
     "numbers), addressee (who the page is addressed to, copied as written, or empty), language (a two-letter "
     "code), letterhead (true when the page starts with a letterhead)."
 )
+
+
+def fields_prompt(cfg):
+    if not cfg["label_only"]:
+        return FIELDS_PROMPT
+    return FIELDS_PROMPT + (" When the page fits one of these categories, use exactly that word as the category: "
+                            + ", ".join(cfg["label_only"]) + ".")
 
 
 def fold(word):
@@ -765,6 +780,7 @@ class Redactor:
     def __init__(self, cfg, entries, key, allowed, denied):
         self.cfg, self.entries, self.key, self.extra = cfg, entries, key, cfg["_detectors"]
         self.allowed, self.years, self.denied = allowed, tuple(cfg["year_range"]), set(denied)
+        self.leads = {fold(w) for w in cfg["name_leads"]}
         self.stored_alnum = []
         for entry in entries.values():
             self.denied.update(fold(w) for w in _letters(entry["value"]))  # every word of a stored value
@@ -801,11 +817,16 @@ class Redactor:
         parts, tokens = [], {}
         stats = {"kept": 0, "words": 0, "numbers": 0, "birth": set()}
 
+        members = set()  # held pieces that stand for a replaced capitalised word (a stored name)
+
         def hold(final, key=None):
             parts.append(final)
             if key:
                 tokens[key] = tokens.get(key, 0) + 1
-            return "" + _base26(len(parts) - 1) + ""
+            mark = "\ue000" + _base26(len(parts) - 1) + "\ue001"
+            if final.startswith("{{"):
+                members.add(mark)
+            return mark
 
         def token(kind, norm, year=None):
             tid = self.token_id(kind, norm)
@@ -821,9 +842,8 @@ class Redactor:
         for rx, reading in DATE_PATTERNS:
             text = rx.sub(lambda m, text=text, reading=reading: self._date(m, reading, text, token, stats), text)
         text = self._detectors(text, token)
-        out = [chunk if SENTINEL_RX.fullmatch(chunk) else self._units(chunk, keep, token, stats)
-               for chunk in SENTINEL_SPLIT.split(text)]
-        return SENTINEL_RX.sub(lambda m: parts[_unbase26(m.group(1))], "".join(out)), tokens, stats, found_marker
+        out = self._units(text, keep, token, stats, members)
+        return SENTINEL_RX.sub(lambda m: parts[_unbase26(m.group(1))], out), tokens, stats, found_marker
 
     def _take_marker(self, text, hold):
         lines = text.split("\n")
@@ -843,12 +863,15 @@ class Redactor:
 
     def _date(self, m, reading, text, token, stats):
         year_text, mo, d = reading(m.groups())
-        y, mo, d, full = int(year_text), int(mo), int(d), len(year_text) == 4
+        y, mo, full = int(year_text), int(mo), len(year_text) == 4
         try:
-            datetime(y if full else 2000 + y, mo, d)
+            datetime(y if full else 2000 + y, mo, int(d or 1))
         except ValueError:
             return m.group(0)
-        norm = f"{y:04d}-{mo:02d}-{d:02d}" if full else f"yy{y:02d}-{mo:02d}-{d:02d}"
+        if d is None and not self.years[0] <= y <= self.years[1]:
+            return m.group(0)  # a month and a year outside the range stays a number
+        norm = f"{y:04d}-{mo:02d}" if d is None else f"{y:04d}-{mo:02d}-{int(d):02d}" if full \
+            else f"yy{y:02d}-{mo:02d}-{int(d):02d}"
         start, end = text.rfind("\n", 0, m.start()) + 1, text.find("\n", m.end())
         if BIRTH_RX.search(text[start:len(text) if end < 0 else end]):
             stats["birth"].add(norm)
@@ -861,36 +884,83 @@ class Redactor:
             last = end
         return "".join(out) + text[last:]
 
-    def _units(self, chunk, keep, token, stats):
-        """Letters, digits and what lies between them, for one chunk of text without sentinels."""
-        merged = []  # (start, end, text); digit groups joined by one separator are one number, marked by NUL
-        for m in re.finditer(r"[^\W_]+", chunk):
-            prev = merged[-1] if merged else None
-            if (prev and m.group().isdecimal() and prev[2].replace("\0", "").isdecimal()
-                    and m.start() - prev[1] == 1 and chunk[prev[1]] in NUM_SEPARATORS):
-                merged[-1] = (prev[0], m.end(), prev[2] + "\0" + m.group())
+    def _units(self, text, keep, token, stats, members):
+        """Letters, digits, held pieces and what lies between them. Letter words go through KEEP, then through
+        the two name rules, which only ever replace more."""
+        items = []  # [start, end, text, kind]; a digit group joined to the one before it is one number (NUL)
+        for m in re.finditer(r"\ue000[a-z]+\ue001|[^\W_]+", text):
+            t = m.group()
+            kind = "held" if t[0] == "\ue000" else "num" if not any(c.isalpha() for c in t) \
+                else "word" if all(c.isalpha() for c in t) else "mix"
+            prev = items[-1] if items else None
+            if (kind == "num" and prev and prev[3] == "num" and t.isdecimal() and prev[2].replace("\0", "").isdecimal()
+                    and m.start() - prev[1] == 1 and text[prev[1]] in NUM_SEPARATORS):
+                prev[1], prev[2] = m.end(), prev[2] + "\0" + t
             else:
-                merged.append((m.start(), m.end(), m.group()))
+                items.append([m.start(), m.end(), t, kind])
+        kept = [keep(it[2]) if it[3] == "word" else None for it in items]
+        self._after_leads(items, kept, text, members)
+        self._capitalised_runs(items, kept, text, members)
         out, pos = [], 0
-        for start, end, unit in merged:
-            out.append(self._gap(chunk[pos:start], token))
-            if not any(c.isalpha() for c in unit):
+        for (start, end, unit, kind), is_kept in zip(items, kept):
+            out.append(self._gap(text[pos:start], token))
+            if kind == "held":
+                out.append(unit)
+            elif kind == "num":
                 digits = "".join(re.findall(r"\d", unicodedata.normalize("NFKC", unit)))
                 if unit.isdecimal() and len(unit) == 4 and self.years[0] <= int(unit) <= self.years[1]:
                     out.append(unit)  # a year standing alone
                 else:
                     out.append(token("num", digits or fold(unit)))
                     stats["numbers"] += 1
-            elif all(c.isalpha() for c in unit):
-                kept = keep(unit)
-                out.append(unit if kept else token("word", fold(unit)))
-                stats["kept" if kept else "words"] += 1
+            elif kind == "word":
+                out.append(unit if is_kept else token("word", fold(unit)))
+                stats["kept" if is_kept else "words"] += 1
             else:
                 out.append(token("mix", fold(unit)))
                 stats["words"] += 1
             pos = end
-        out.append(self._gap(chunk[pos:], token))
+        out.append(self._gap(text[pos:], token))
         return "".join(out)
+
+    def _capital(self, item, members):
+        """A capitalised word (a single initial too) or a stored name; a lead is neither."""
+        return (item[3] == "word" and item[2][0].isupper() and fold(item[2]) not in self.leads) \
+            or (item[3] == "held" and item[2] in members)
+
+    def _after_leads(self, items, kept, text, members):
+        """Name rule (a): up to three capitalised words after a lead (further leads skipped) are replaced even
+        when a list has them, on the same line. The lead itself keeps the verdict of the list."""
+        for i, item in enumerate(items):
+            if item[3] != "word" or fold(item[2]) not in self.leads:
+                continue
+            last, j = i, i + 1
+            while j < len(items) and items[j][3] == "word" and fold(items[j][2]) in self.leads \
+                    and text[items[last][1]:items[j][0]] in LEAD_GAPS:
+                last, j = j, j + 1
+            prev, n = last, 0
+            while j < len(items) and n < 3 and self._capital(items[j], members) \
+                    and text[items[prev][1]:items[j][0]] in (LEAD_GAPS if n == 0 else RUN_GAPS):
+                if items[j][3] == "word":
+                    kept[j] = False
+                prev, j, n = j, j + 1, n + 1
+
+    def _capitalised_runs(self, items, kept, text, members):
+        """Name rule (b): of consecutive capitalised words on one line, all are kept or none is."""
+        i = 0
+        while i < len(items):
+            if not self._capital(items[i], members):
+                i += 1
+                continue
+            j = i
+            while j + 1 < len(items) and self._capital(items[j + 1], members) \
+                    and text[items[j][1]:items[j + 1][0]] in RUN_GAPS:
+                j += 1
+            if any(items[k][3] == "held" or not kept[k] for k in range(i, j + 1)):
+                for k in range(i, j + 1):
+                    if items[k][3] == "word":
+                        kept[k] = False
+            i = j + 1
 
     def _gap(self, gap, token):
         """Whitespace stays; a short run of plain punctuation stays; any other run becomes a `sym` token."""
@@ -932,17 +1002,18 @@ def rule_flags(text):
     }
 
 
-def addressee_class(addressee, own_values):
-    """own | family | other | none: the model's addressee compared, locally, with the own identities."""
+def addressee_class(addressee, own):
+    """own | family | other | none: the model's addressee compared, locally, with the own identities (store
+    entries). Only a person's name gives a surname for `family`; any other identity can only match in full."""
     words = {fold(w) for w in _letters(addressee)}
     if not words:
         return "none"
     surnames = set()
-    for v in own_values:
-        if {fold(w) for w in _letters(v)} <= words and _letters(v):
+    for entry in own:
+        if {fold(w) for w in _letters(entry["value"])} <= words and _letters(entry["value"]):
             return "own"
-        head = _letters(v.split(",")[0])  # "Example, Alice" and "Alice Example" both give Example
-        if head:
+        head = _letters(entry["value"].split(",")[0])  # "Example, Alice" and "Alice Example" both give Example
+        if head and is_person(entry):
             surnames.add(fold(head[-1]))
     return "family" if any(len(s) >= 2 and s in words for s in surnames) else "other"
 
@@ -1086,18 +1157,33 @@ def clean_date(raw, years, birth):
     return m.group(1) if raw in birth else raw
 
 
+def _parts(text):
+    return [p for p in re.split(r"[-_\s]+", fold(text)) if p]
+
+
+def label_only_category(cfg, category):
+    """A category is label-only when a `label_only` entry equals it or is a run of its parts, in order
+    (`health` is in `health-insurance`; the entry `personal-letter` is not in `letter`)."""
+    have = _parts(category)
+    for entry in cfg["label_only"]:
+        want = _parts(entry)
+        if want and any(have[i:i + len(want)] == want for i in range(len(have) - len(want) + 1)):
+            return True
+    return False
+
+
 def label_only_page(cfg, category, text):
-    if category in [c.casefold() for c in cfg["label_only"]]:
+    if label_only_category(cfg, category):
         return True
     folded = " " + " ".join(fold(w) for w in _letters(text)) + " "
     return any(f" {' '.join(fold(x) for x in _letters(w))} " in folded for w in cfg["label_only_words"] if _letters(w))
 
 
-def build_record(cfg, red, own_values, label, number, count, text, fields):
+def build_record(cfg, red, own, label, number, count, text, fields):
     """One page's record for the cloud agent, before the final filter."""
     base = {"source": label, "page": number, "pages": count}
     addressee = fields["addressee"] if isinstance(fields.get("addressee"), str) else ""
-    klass = addressee_class(addressee, own_values)
+    klass = addressee_class(addressee, own)
     if klass == "other":
         return base | {"status": "other-addressee", "addressee": "other"}
     page = red.page(text)
@@ -1120,8 +1206,8 @@ def build_record(cfg, red, own_values, label, number, count, text, fields):
                    "numbers_replaced": stats["numbers"]}}
 
 
-def filter_record(cfg, entries, record):
-    """The record itself when clean; else a withheld status with the count and the kinds, nothing more."""
+def leak_check(cfg, entries, node):
+    """(count, kinds) of what the leak filter finds in every string and key of NODE."""
     leaves = []
 
     def walk(node):
@@ -1135,8 +1221,13 @@ def filter_record(cfg, entries, record):
             for v in node:
                 walk(v)
 
-    walk(record)
-    count, kinds = check_text("\n".join(leaves), entries, cfg["_detectors"])
+    walk(node)
+    return check_text("\n".join(leaves), entries, cfg["_detectors"])
+
+
+def filter_record(cfg, entries, record):
+    """The record itself when clean; else a withheld status with the count and the kinds, nothing more."""
+    count, kinds = leak_check(cfg, entries, record)
     if not count:
         return record
     return {k: record[k] for k in ("source", "page", "pages")} | {"status": "withheld-by-filter",
@@ -1171,13 +1262,35 @@ def cmd_redact(cfg, args):
     missing = [n for n in cfg["own_identities"] if n not in entries]
     if missing:
         raise UserError(f"own_identities names no stored value: {', '.join(missing)}")
-    own_values = [entries[n]["value"] for n in cfg["own_identities"]]
+    own = [entries[n] for n in cfg["own_identities"]]
     files = collect_files(cfg, args.paths)
     red = Redactor(cfg, entries, work_key(cfg), allowed, denied)
     labels = source_labels(files, entries, cfg)
     records, index, in_a_row, stopped = [], {}, 0, False
+    os.makedirs(out_dir, exist_ok=True)
+
+    def flush(complete):
+        """Write records and both indexes, atomically: a run cut off leaves a usable state."""
+        counts = {s: sum(1 for r in records if r["status"] == s) for s in RECORD_STATUSES}
+        tmp = os.path.join(out_dir, "records.jsonl.tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in records)
+        os.replace(tmp, os.path.join(out_dir, "records.jsonl"))
+        _write_json(os.path.join(out_dir, "index.json"),
+                    {"sources": [{"source": k, "pages": v["pages"]} for k, v in index.items()], "counts": counts,
+                     "complete": complete}, private=False)
+        _write_json(os.path.join(cfg["work_dir"], "index.json"),
+                    {"redact_out": out_dir, "complete": complete, "sources": index})
+        return counts
+
+    def progress(label, first):
+        mine = [r["status"] for r in records[first:]]
+        print(f"{label}: {index[label]['pages'] if index[label]['pages'] is not None else '?'} pages; "
+              + ", ".join(f"{s} {mine.count(s)}" for s in RECORD_STATUSES if mine.count(s)), file=sys.stderr, flush=True)
+        flush(False)
 
     for path in files:
+        first = len(records)
         label, digest = labels[path], file_hash(path)
         folder = os.path.join(cfg["work_dir"], "pages", digest)
         meta = _read_json(os.path.join(folder, "meta.json"))
@@ -1195,6 +1308,7 @@ def cmd_redact(cfg, args):
                     raise
                 records.append({"source": label, "page": None, "pages": None, "status": "failed"})
                 index[label] = {"path": path, "hash": digest, "pages": None, "status": ["failed"]}
+                progress(label, first)
                 continue
         count, statuses = meta["pages"], []
         try:
@@ -1216,10 +1330,10 @@ def cmd_redact(cfg, args):
                         record["status"] = "blank"
                     else:
                         if "fields" not in cached:
-                            cached["fields"] = ask_model(cfg, cached["text"], FIELDS_PROMPT, FIELDS_SCHEMA, "page")
+                            cached["fields"] = ask_model(cfg, cached["text"], fields_prompt(cfg), FIELDS_SCHEMA, "page")
                             _write_json(cache_path, cached)
                         record = filter_record(cfg, entries, build_record(
-                            cfg, red, own_values, label, number, count, cached["text"], cached["fields"]))
+                            cfg, red, own, label, number, count, cached["text"], cached["fields"]))
                     in_a_row = 0
                 except UserError as err:
                     if err.code != EXIT_MODEL:
@@ -1233,17 +1347,9 @@ def cmd_redact(cfg, args):
             if source:
                 source.close()
         index[label] = {"path": path, "hash": digest, "pages": count, "status": statuses}
+        progress(label, first)
 
-    counts = {s: sum(1 for r in records if r["status"] == s) for s in RECORD_STATUSES}
-    os.makedirs(out_dir, exist_ok=True)
-    tmp = os.path.join(out_dir, "records.jsonl.tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in records)
-    os.replace(tmp, os.path.join(out_dir, "records.jsonl"))
-    _write_json(os.path.join(out_dir, "index.json"),
-                {"sources": [{"source": k, "pages": v["pages"]} for k, v in index.items()], "counts": counts},
-                private=False)
-    _write_json(os.path.join(cfg["work_dir"], "index.json"), index)
+    counts = flush(True)
     print(f"redacted {len(records)} pages of {len(files)} files: "
           + ", ".join(f"{s} {n}" for s, n in counts.items() if n) + "; records in " + os.path.join(out_dir, "records.jsonl"))
     return EXIT_MODEL if counts["failed"] else 0
@@ -1310,7 +1416,8 @@ def check_plan(plan, index, entries):
         name = _safe_part(fill_name(doc["name"], entries, f"the name of document {n}"))
         if not name:
             plan_error(f"the name of document {n} is empty")
-        docs.append(([p for p in folder if p], name if name.lower().endswith(".pdf") else name + ".pdf", pages))
+        docs.append(([p for p in folder if p], name if name.lower().endswith(".pdf") else name + ".pdf", pages,
+                     "/".join(raw_parts + [doc["name"]])))
     dropped = {}
     for item in plan.get("dropped", []):
         key = _page_ref(item, "a dropped page")
@@ -1330,33 +1437,45 @@ def check_plan(plan, index, entries):
     return docs, dropped
 
 
+def _b32_sha256(path):
+    """SHA-256 of a file as lowercase base32: hex would often hold nine digits in a row, which the filter reads as a number."""
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return base64.b32encode(h.digest()).decode().rstrip("=").lower()
+
+
 def cmd_assemble(cfg, args):
-    need(cfg, "output_dir", "store", "store_backend", "work_dir", "pdf_command")
-    index = _read_json(os.path.join(cfg["work_dir"], "index.json"))
-    if not index:
+    need(cfg, "store", "store_backend", "work_dir", "pdf_command")
+    work = _read_json(os.path.join(cfg["work_dir"], "index.json"))
+    if not work:
         raise UserError("no redact run found in work_dir; run redact first")
-    out_dir, root = os.path.realpath(absolute(args.out)), os.path.realpath(cfg["output_dir"])
-    if os.path.commonpath([root, out_dir]) != root:
-        raise UserError("refused: --out is outside output_dir")
-    docs, dropped = check_plan(_read_json(args.plan), index, load_entries(cfg))
+    if not work.get("complete"):
+        raise UserError("the last redact run was cut off; run redact again to complete it")
+    index, out_dir = work["sources"], os.path.realpath(absolute(args.out))
+    if any(_overlaps(out_dir, p) for p in (os.path.dirname(cfg["store"]), cfg["work_dir"], work["redact_out"])):
+        raise UserError("refused: --out overlaps the store's folder, work_dir or the --out of the redact run")
+    entries = load_entries(cfg)
+    docs, dropped = check_plan(_read_json(args.plan), index, entries)
     for info in index.values():
         if not os.path.isfile(info["path"]) or file_hash(info["path"]) != info["hash"]:
             plan_error("a source file changed or vanished since redact; run redact again")
     targets = []
-    for folder, name, pages in docs:
+    for folder, name, pages, raw in docs:
         target = os.path.realpath(os.path.join(out_dir, *folder, name))
         if os.path.commonpath([out_dir, target]) != out_dir or target == out_dir:
             plan_error("a destination leaves the output directory")
-        if target in [t for t, _ in targets] or os.path.exists(target):
+        if target in [t for t, _, _ in targets] or os.path.exists(target):
             plan_error("a destination is used twice or already exists")
-        targets.append((target, [(index[l]["path"], n) for l, n in pages]))
+        targets.append((target, [(index[l]["path"], n) for l, n in pages], raw))
     aside = {label: [i for i, s in enumerate(info["status"], 1) if s in HELD_BACK] for label, info in index.items()}
     aside = {label: nums for label, nums in aside.items() if nums}
     set_aside = [(os.path.join(cfg["work_dir"], "set-aside", re.sub(r"[^\w.~-]+", "_", label) + ".pdf"),
-                  [(index[label]["path"], n) for n in nums]) for label, nums in aside.items()]
-    failed = 0
+                  [(index[label]["path"], n) for n in nums], None) for label, nums in aside.items()]
+    failed, manifest = 0, []
     for kind, jobs in (("document", targets), ("set-aside file", set_aside)):
-        for number, (target, pages) in enumerate(jobs, 1):
+        for number, (target, pages, raw) in enumerate(jobs, 1):
             spec = os.path.join(cfg["work_dir"], "spec", f"{kind[:3]}-{number}.json")
             _write_json(spec, {"pages": [{"path": p, "page": n} for p, n in pages]})
             os.makedirs(os.path.dirname(target), exist_ok=True)
@@ -1366,7 +1485,19 @@ def cmd_assemble(cfg, args):
             except UserError:
                 ok = False
             failed += not ok
+            if raw is not None:
+                entry = {"path": raw, "pages": len(pages), "status": "ok" if ok else "failed"}
+                if ok:
+                    entry |= {"size": os.path.getsize(target), "sha256_base32": _b32_sha256(target)}
+                count, kinds = leak_check(cfg, entries, entry)
+                manifest.append(entry if not count else {"path": "(withheld)", "pages": len(pages),
+                                                         "status": "withheld-by-filter",
+                                                         "filter": {"count": count, "kinds": kinds}})
             print(f"{kind} {number}: {'ok' if ok else 'failed'} ({len(pages)} pages)")
+    os.makedirs(out_dir, exist_ok=True)
+    _write_json(os.path.join(out_dir, "manifest.json"),
+                {"documents": manifest, "set_aside": {"files": len(set_aside), "pages": sum(len(v) for v in aside.values())},
+                 "dropped": len(dropped)}, private=False)
     print(f"documents {len(targets)}, set-aside files {len(set_aside)} "
           f"({sum(len(v) for v in aside.values())} pages), dropped pages {len(dropped)}, failed {failed}")
     return EXIT_MODEL if failed else 0
@@ -1386,7 +1517,7 @@ def cmd_config(cfg, _args):
         print(f"image_command: {' '.join(cfg['image_command']) or '(none)'}")
         print(f"detectors: {len(cfg['_detectors'])} extra")
         print(f"pdf_command: {' '.join(cfg['pdf_command']) or '(none)'}")
-        for key in ("wordlists", "wordlist_deny", "label_only_words", "own_identities"):
+        for key in ("wordlists", "wordlist_deny", "label_only_words", "own_identities", "name_leads"):
             print(f"{key}: {len(cfg[key])}")
     return 0
 

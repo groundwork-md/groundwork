@@ -611,7 +611,8 @@ class Guard(GuardHelpers):
 
 COMMON_WORDS = """rechnung betrag bitte bezahlen sie den der die das und an am von vom bis ist wir ihre sehr geehrte frau
 herr mit freundlichen gruessen letter invoice amount please pay the of to for you your seite page im jahr
-geboren alice example rose paris"""
+geboren dr alice example rose paris brauwick tolmer gaertner"""
+SURNAMES = ["Brauwick", "Tolmer", "Gaertner"]  # invented surnames that a word list holds as ordinary nouns
 INVOICE = "Rechnung vom Jahr {year}\nBitte bezahlen Sie den Betrag.\nMit freundlichen Gruessen"
 FIELDS = {"category": "invoice", "date": "2024-03-02", "sender": "Stadtwerke Beispielstadt", "title": "Rechnung",
           "addressee": "Alice Example", "language": "de", "letterhead": True}
@@ -635,7 +636,8 @@ class RedactBase(Base):
 
     def redact_extra(self, **override):
         keys = {"work_dir": f'"{self.work}"', "wordlists": f'["{self.words}"]',
-                "own_identities": '["OWN_A", "OWN_B"]', "label_only_words": '["zebrafish"]'} | override
+                "own_identities": '["OWN_A", "OWN_B"]', "label_only_words": '["zebrafish"]',
+                "name_leads": '["herr", "frau", "dr", "qlord"]'} | override
         return "".join(f"{k} = {v}\n" for k, v in keys.items())
 
     def respond(self, request):
@@ -674,7 +676,7 @@ class RedactRules(RedactBase):
             self.assertNotIn(secret, text)
         self.assertRegex(text, r"\[iban:[a-z]{8}\]")
         self.assertRegex(text, r"\[email:[a-z]{8}\]")
-        self.assertRegex(text, r"Herr \[word:[a-z]{8}\]$")
+        self.assertRegex(text, r"Herr \[word:[a-z]{8}\]$")  # a lead stays, the name after it goes
         self.assertEqual({k: record[k] for k in ("source", "page", "pages", "category", "date", "sender", "title",
                                                  "addressee", "language", "page_marker")},
                          {"source": "p.txt", "page": 1, "pages": 1, "category": "invoice", "date": "2024-03-02",
@@ -703,7 +705,7 @@ class RedactRules(RedactBase):
             self.assertEqual(f.read(), before)
 
     def test_stored_values_become_their_names_and_words_of_a_stored_value_are_denied(self):
-        record = self.one(f"Bitte bezahlen Sie {NAME}\nTax ID {TAX_ID}, Herr Example, Alice, Paris")
+        record = self.one(f"Bitte bezahlen Sie {NAME}\nTax ID {TAX_ID}, Herr Example, Alice, und Paris")
         self.assertIn("{{OWN_A}}", record["text"])
         self.assertIn("{{ACME_TAX_ID}}", record["text"])
         self.assertNotIn("xample", record["text"])
@@ -724,20 +726,19 @@ class RedactRules(RedactBase):
 
     def test_the_token_id_is_keyed(self):
         record = self.one("Bitte Qxzvk")
-        (key,) = [k for k in record["tokens"] if k.startswith("word:")]
         import hashlib
         plain = hashlib.sha256(b"word\0qxzvk").digest()
         n, unkeyed = int.from_bytes(plain[:8], "big"), ""
         for _ in range(confidential.ID_LEN):
             n, r = divmod(n, 26)
             unkeyed += chr(97 + r)
-        self.assertNotEqual(key, "word:" + unkeyed)
+        self.assertNotIn("word:" + unkeyed, record["tokens"])
 
     def test_the_sender_and_title_lose_stored_values_numbers_and_the_addressees_words(self):
         record = self.one("Bitte Rechnung", sender="Alice Example Stadtwerke 4711", title=f"Rechnung {TAX_ID} Qxzvk",
                           addressee="Alice Example Qxzvk")
-        self.assertRegex(record["sender"], r"^\{\{OWN_A\}\} Stadtwerke \[num:[a-z]{8}\]$")
-        self.assertRegex(record["title"], r"^Rechnung \{\{ACME_TAX_ID\}\} \[word:[a-z]{8}\]$")
+        self.assertRegex(record["sender"], r"^\{\{OWN_A\}\} \[word:[a-z]{8}\] \[num:[a-z]{8}\]$")  # beside a stored name
+        self.assertRegex(record["title"], r"^\[word:[a-z]{8}\] \{\{ACME_TAX_ID\}\} \[word:[a-z]{8}\]$")  # Rechnung stands beside a stored value
         self.assertNotIn("Qxzvk", record["title"])
         self.assertNotIn("4711", record["sender"])
 
@@ -810,8 +811,8 @@ class RedactStableTokens(RedactBase):
         self.assertEqual(len(of(first, "iban")), 1)
         self.assertEqual(of(first, "iban"), of(third, "iban"))  # spaced and unspaced
         self.assertLessEqual(of(first, "word"), of(third, "word"))  # M\u00fcller and MUELLER
-        self.assertEqual(len(of(second, "word") & of(third, "word")), 1)  # STRASSE and Strasse
-        self.assertEqual(len(of(second, "word")), 2)  # and Qxzvk is another token
+        self.assertEqual(len(of(second, "word") & of(third, "word")), 2)  # STRASSE and Strasse, and Bitte beside them
+        self.assertEqual(len(of(second, "word")), 3)  # and Qxzvk is another token
 
     def test_tokens_differ_between_work_directories_and_repeat_within_one(self):
         page = self.scan("a.txt", "Bitte Qxzvk 4711")
@@ -1053,7 +1054,14 @@ class PageGen:
 
     def piece(self, rng):
         """(text, the pieces that must not appear in the output)."""
-        kind = rng.randrange(12)
+        kind = rng.randrange(14)
+        if kind == 12:  # a listed surname after a lead
+            name = rng.choice(SURNAMES)
+            return f"{rng.choice(['Herr', 'Frau', 'Dr.', 'Qlord'])} {name}", [("exact", name)]
+        if kind == 13:  # a listed surname beside a capitalised word that is replaced
+            name, other = rng.choice(SURNAMES), self.secret_word(rng).capitalize()
+            first, second = rng.choice([(name, other), (other, name)])
+            return f"{first}{rng.choice([' ', '-', ', ', '. '])}{second}", [("exact", name), other]
         if kind == 0:
             w = self.secret_word(rng)
             return w, [w]
@@ -1099,7 +1107,11 @@ class PageGen:
     def assert_hidden(self, out, secrets_):
         visible = TOKEN_RX.sub(" ", out)
         folded = confidential.fold(visible)
+        shown = {confidential.fold(w) for w in confidential._letters(visible)}
         for s in secrets_:
+            if isinstance(s, tuple):
+                self.assertNotIn(confidential.fold(s[1]), shown, f"{s[1]!r} in {out!r}")
+                continue
             s = confidential.fold(s)
             for g in {s[i:i + 4] for i in range(len(s) - 3)} - self.safe_grams:
                 self.assertNotIn(g, folded, f"{g!r} of {s!r} in {out!r}")
@@ -1129,6 +1141,13 @@ class RedactProperty(PageGen, RedactBase):
                     self.check(confidential.Redactor(self.cfg, self.entries, b"k" * 32, self.allowed, set()),
                                random.Random(20260101), rounds=60)
 
+    def test_the_property_fails_when_a_name_rule_is_removed(self):
+        for patched in ("_after_leads", "_capitalised_runs"):
+            with unittest.mock.patch.object(confidential.Redactor, patched, lambda self, *args: None):
+                with self.assertRaises(AssertionError, msg=patched):
+                    self.check(confidential.Redactor(self.cfg, self.entries, b"k" * 32, self.allowed, set()),
+                               random.Random(20260101), rounds=120)
+
     def test_line_breaks_are_kept(self):
         out = self.red.page("Bitte\n\nRechnung 4711\n  Qxzvk\n")["text"]
         self.assertEqual([len(l) > 0 for l in out.split("\n")], [True, False, True, True, False])
@@ -1147,6 +1166,156 @@ class RedactEndToEnd(PageGen, RedactBase):
         for record, (_, secrets_) in zip(records, pages):
             self.assertEqual(record["status"], "ok")
             self.assert_hidden(record["text"], [s for s in secrets_ if s not in ("alice", "example")])
+
+
+class RedactNameRules(RedactBase):
+    def text(self, page, **fields):
+        return self.one(page, **fields)["text"]
+
+    def test_a_lead_replaces_the_capitalised_words_after_it_even_when_listed(self):
+        text = self.text("Frau Brauwick und Herr Dr. Tolmer Gaertner Betrag Rechnung")
+        word = r"\[word:[a-z]{8}\]"
+        self.assertRegex(text, rf"^Frau {word} und Herr Dr\. {word} {word} {word} {word}$")  # Betrag, Rechnung: a run beside the name
+
+    def test_up_to_three_words_follow_a_lead_and_the_fourth_is_judged_by_the_list(self):
+        text = self.text("Herr Brauwick Tolmer Gaertner und\nHerr Brauwick-Tolmer Gaertner Brauwick, Gaertner")
+        first, second = text.split("\n")
+        self.assertRegex(first, r"^Herr (\[word:[a-z]{8}\] ){3}und$")
+        self.assertNotIn("Brauwick", text)
+
+    def test_a_lead_does_not_reach_across_a_line_or_a_lower_case_word(self):
+        self.assertEqual(self.text("Herr\nBrauwick"), "Herr\nBrauwick")
+        self.assertEqual(self.text("Herr und Brauwick"), "Herr und Brauwick")
+        self.assertEqual(self.text("Herr brauwick"), "Herr brauwick")
+
+    def test_further_leads_between_are_skipped(self):
+        text = self.text("Frau Dr. Herr Brauwick")
+        self.assertRegex(text, r"^Frau Dr\. Herr \[word:[a-z]{8}\]$")
+
+    def test_a_lead_that_is_not_listed_is_not_kept(self):
+        self.assertRegex(self.text("Qlord Brauwick"), r"^\[word:[a-z]{8}\] \[word:[a-z]{8}\]$")
+
+    def test_a_capitalised_run_is_kept_or_replaced_as_a_whole(self):
+        for joiner in (" ", "-", ", ", ". "):
+            text = self.text(f"Betrag{joiner}Qxzvk")
+            self.assertNotIn("Betrag", text, joiner)
+            self.assertEqual(len(re.findall(r"\[word:", text)), 2, joiner)
+        self.assertEqual(self.text("Betrag Rechnung"), "Betrag Rechnung")
+
+    def test_an_initial_counts_as_a_member_of_a_run(self):
+        self.assertNotIn("Betrag", self.text("Betrag J. Brauwick"))
+        self.assertNotIn("Betrag", self.text("Betrag X"))
+
+    def test_a_stored_name_counts_as_a_replaced_member_of_a_run(self):
+        text = self.text("Betrag Alice Example Rechnung")
+        self.assertRegex(text, r"^\[word:[a-z]{8}\] \{\{OWN_A\}\} \[word:[a-z]{8}\]$")
+
+    def test_a_run_ends_at_a_line_a_lower_case_word_or_another_gap(self):
+        self.assertEqual(self.text("Betrag\nQxzvk"), "Betrag\n" + re.search(r"\[word:[a-z]{8}\]", self.text("Betrag\nQxzvk")).group())
+        self.assertTrue(self.text("Betrag und Qxzvk").startswith("Betrag und [word:"))
+        self.assertTrue(self.text("Betrag; Qxzvk").startswith("Betrag; [word:"))
+
+    def test_the_rules_apply_to_the_sender_and_title_with_the_fields_own_keep_function(self):
+        record = self.one("Bitte Rechnung", sender="Herr Tolmer", title="Rechnung Qxzvk Betrag",
+                          addressee="Alice Example Zork")
+        self.assertRegex(record["sender"], r"^Herr \[word:[a-z]{8}\]$")
+        self.assertEqual(record["title"], "Rechnung Qxzvk Betrag")  # a field keeps what it does not deny
+        record = self.one("Bitte Rechnung", sender="Stadtwerke Zork", title="Rechnung", addressee="Alice Example Zork")
+        self.assertRegex(record["sender"], r"^\[word:[a-z]{8}\] \[word:[a-z]{8}\]$")  # Zork is the addressee's
+
+    def test_a_lower_case_name_that_is_a_listed_word_standing_alone_is_not_covered(self):
+        self.assertEqual(self.text("bitte tolmer"), "bitte tolmer")  # the documented limit
+
+
+class RedactMonthAndYear(RedactBase):
+    def test_a_month_and_a_year_become_a_date_token_that_carries_the_year(self):
+        text = self.text_of("Bitte 03/2024 und 03.2024 und 3-2024 und 12.2024")
+        dates = re.findall(r"\[date:2024:([a-z]{8})\]", text)
+        self.assertEqual(len(dates), 4)
+        self.assertEqual(len(set(dates[:3])), 1)  # three spellings, one token
+        self.assertNotEqual(dates[3], dates[0])
+
+    def text_of(self, page):
+        return self.one(page)["text"]
+
+    def test_it_stays_a_number_outside_the_range_with_another_first_number_or_inside_a_longer_number(self):
+        for page in ("13/2024", "00.2024", "03/1985", "03/2040", "12 03/2024", "03/2024 5", "31.02.2024"):
+            text = self.text_of("Bitte " + page)
+            self.assertNotRegex(text, r"\d{2}[/.]\d{4}", page)
+        self.assertRegex(self.text_of("Bitte 13/2024"), r"^Bitte \[num:[a-z]{8}\]$")
+
+    def test_a_full_date_is_still_a_full_date(self):
+        text = self.text_of("Bitte 03.04.2024")
+        self.assertEqual(len(re.findall(r"\[date:2024:", text)), 1)
+
+
+class RedactLabelCategories(RedactBase):
+    def setUp(self):
+        super().setUp()
+        self.write_config(self.redact_extra() + 'label_only = ["medical", "Health", "personal-letter"]\n')
+
+    def test_a_category_is_label_only_when_the_entry_is_a_run_of_its_parts(self):
+        for category, expected in (("medical", True), ("medical-report", True), ("health-insurance", True),
+                                   ("Health Insurance", True), ("my_health_plan", True), ("personal-letter", True),
+                                   ("personal-letter-2", True), ("letter", False), ("personal", False),
+                                   ("letter-personal", False), ("personal-or-letter", False),
+                                   ("medically", False), ("healthy-food", False), ("invoice", False)):
+            record = self.one("Bitte Rechnung", category=category)
+            self.assertEqual(record["status"] == "label-only", expected, category)
+
+    def test_the_fields_prompt_names_the_label_only_categories(self):
+        self.one("Bitte Rechnung")
+        system = self.model.requests[-1]["messages"][0]["content"]
+        self.assertIn("use exactly that word as the category: medical, Health, personal-letter", system)
+
+    def test_the_prompt_stays_plain_without_label_only_entries(self):
+        self.write_config(self.redact_extra())
+        self.one("Bitte Rechnung")
+        self.assertNotIn("use exactly that word", self.model.requests[-1]["messages"][0]["content"])
+
+
+class RedactProgress(RedactBase):
+    def test_one_line_per_source_file_on_stderr_and_state_after_each(self):
+        proc = self.redact(self.scan("a.txt", "Bitte erste", "Bitte zweite"), self.scan("b.txt", "  "))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stderr.replace("warning: store_backend=plain keeps values unencrypted; use it for tests only\n", "").splitlines(),
+                         ["a.txt: 2 pages; ok 2", "b.txt: 1 pages; blank 1"])
+
+    def test_a_run_that_is_cut_off_leaves_a_usable_state_and_a_second_run_completes_it(self):
+        folder = os.path.join(self.dir, "pile")
+        os.makedirs(folder)
+        self.write("pile/a.txt", "Bitte erste")
+        os.symlink(os.path.join(self.dir, "z-missing.txt"), os.path.join(folder, "z.txt"))
+        proc = self.redact(folder)
+        self.assertEqual(proc.returncode, confidential.EXIT_USAGE)
+        self.assertEqual([r["source"] for r in self.records()], ["a.txt"])
+        with open(os.path.join(self.agent, "index.json"), encoding="utf-8") as f:
+            self.assertFalse(json.load(f)["complete"])
+        os.remove(os.path.join(folder, "z.txt"))
+        self.write("pile/z.txt", "Bitte letzte")
+        hits = self.model.hits
+        self.assertEqual(self.redact(folder).returncode, 0)
+        self.assertEqual(self.model.hits, hits + 1)  # a.txt came from the cache
+        self.assertEqual([r["source"] for r in self.records()], ["a.txt", "z.txt"])
+        with open(os.path.join(self.agent, "index.json"), encoding="utf-8") as f:
+            self.assertTrue(json.load(f)["complete"])
+
+
+class RedactFamilyFromPersonsOnly(RedactBase):
+    def setUp(self):
+        super().setUp()
+        self.add("OWN_CO", "company", "Acme UG")
+        self.write_config(self.redact_extra(own_identities='["OWN_A", "OWN_CO"]'))
+
+    def test_a_company_gives_own_on_a_full_match_and_never_family(self):
+        self.assertEqual(self.one("Bitte", addressee="Acme UG")["addressee"], "own")
+        self.assertEqual(self.one("Bitte", addressee="Acme UG, Musterweg 1")["addressee"], "own")
+        record = self.one("Bitte", addressee="Other UG (haftungsbeschraenkt)")
+        self.assertEqual((record["status"], record["addressee"]), ("other-addressee", "other"))
+        self.assertEqual(self.one("Bitte", addressee="Acme Other")["status"], "other-addressee")
+
+    def test_a_person_still_gives_family(self):
+        self.assertEqual(self.one("Bitte", addressee="Bob Example")["addressee"], "family")
 
 
 class Assemble(RedactBase):
@@ -1242,7 +1411,7 @@ class Assemble(RedactBase):
         ok = [{"source": "a.txt", "page": 1}, {"source": "a.txt", "page": 2}, {"source": "b.txt", "page": 2}]
         proc = self.assemble(self.plan([{"pages": ok, "folder": "{{ACME_SLASH}}", "name": "{{ACME_SLASH}}"}]))
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(sorted(os.listdir(self.target)), [".. .. etc x"])
+        self.assertEqual(sorted(os.listdir(self.target)), [".. .. etc x", "manifest.json"])
 
     def test_refuses_an_unknown_placeholder_a_clash_and_a_wrong_shape(self):
         ok = [{"source": "a.txt", "page": 1}, {"source": "a.txt", "page": 2}, {"source": "b.txt", "page": 2}]
@@ -1253,13 +1422,78 @@ class Assemble(RedactBase):
         self.refused(self.plan([{"pages": [{"source": "a.txt", "page": "1"}], "name": "x"}]), "integer `page`")
         self.refused(self.plan([{"pages": ok}]), "needs `pages`, `name`")
 
-    def test_refuses_an_out_outside_output_dir_and_an_existing_destination(self):
-        proc = self.assemble(out=os.path.join(self.dir, "elsewhere"))
-        self.assertEqual((proc.returncode, "outside output_dir" in proc.stderr), (confidential.EXIT_USAGE, True))
+    def test_out_may_lie_anywhere_but_in_the_store_work_dir_or_the_redact_out(self):
+        elsewhere = os.path.join(self.dir, "archive", "sorted")
+        proc = self.assemble(out=elsewhere)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(os.path.isfile(os.path.join(elsewhere, "Brief.pdf")))
+
+    def test_refuses_an_out_in_the_stores_folder(self):
+        self.refused_out(os.path.join(self.dir, "vault", "docs"))
+
+    def test_refuses_an_out_in_the_work_directory(self):
+        self.refused_out(os.path.join(self.work, "docs"))
+
+    def test_refuses_an_out_in_the_redact_out(self):
+        self.refused_out(os.path.join(self.agent, "docs"))
+        self.refused_out(self.agent)
+
+    def refused_out(self, out):
+        proc = self.assemble(out=out)
+        self.assertEqual(proc.returncode, confidential.EXIT_USAGE, proc.stdout)
+        self.assertIn("--out overlaps", proc.stderr)
+        self.assertFalse(os.path.exists(os.path.join(out, "Brief.pdf")))
+
+    def test_refuses_an_existing_destination(self):
         self.assertEqual(self.assemble().returncode, 0)
         proc = self.assemble()
         self.assertEqual(proc.returncode, confidential.EXIT_USAGE)
         self.assertIn("already exists", proc.stderr)
+
+    def test_the_manifest_lists_each_document_with_size_and_hash_and_no_name_filled(self):
+        self.assertEqual(self.assemble().returncode, 0)
+        with open(os.path.join(self.target, "manifest.json"), encoding="utf-8") as f:
+            manifest = json.load(f)
+        first, second = manifest["documents"]
+        self.assertEqual((first["path"], first["pages"], first["status"]), ("Taxes/2024/Rechnung {{OWN_A}}", 2, "ok"))
+        built = os.path.join(self.target, "Taxes", "2024", "Rechnung Alice Example.pdf")
+        self.assertEqual(first["size"], os.path.getsize(built))
+        self.assertEqual(first["sha256_base32"], confidential._b32_sha256(built))
+        import hashlib
+        with open(built, "rb") as f:
+            digest = hashlib.sha256(f.read()).digest()
+        self.assertEqual(base64.b32decode(first["sha256_base32"].upper() + "===="), digest)
+        self.assertEqual((second["path"], second["pages"]), ("Brief.pdf", 1))
+        self.assertEqual(manifest["set_aside"], {"files": 1, "pages": 1})
+        self.assertEqual(confidential.leak_check(confidential.load_config(self.config), self.stored(), manifest), (0, []))
+        self.assertNoValue(json.dumps(manifest))
+
+    def test_a_failed_document_is_listed_as_failed_without_size_and_hash(self):
+        fail = self.write("fail.py", "import sys\nsys.exit(1)\n")
+        self.write_config(self.redact_extra() + f'pdf_command = ["{sys.executable}", "{fail}", "{{spec}}", "{{out}}"]\n')
+        self.assertEqual(self.assemble().returncode, confidential.EXIT_MODEL)
+        with open(os.path.join(self.target, "manifest.json"), encoding="utf-8") as f:
+            documents = json.load(f)["documents"]
+        self.assertEqual([(d["status"], sorted(d)) for d in documents], [("failed", ["pages", "path", "status"])] * 2)
+
+    def test_a_manifest_entry_that_fails_the_filter_is_replaced(self):
+        ok = [{"source": "a.txt", "page": 1}, {"source": "a.txt", "page": 2}, {"source": "b.txt", "page": 2}]
+        self.assertEqual(self.assemble(self.plan([{"pages": ok, "name": f"{TAX_ID}"}])).returncode, 0)
+        with open(os.path.join(self.target, "manifest.json"), encoding="utf-8") as f:
+            (entry,) = json.load(f)["documents"]
+        self.assertEqual(entry["status"], "withheld-by-filter")
+        self.assertEqual(entry["path"], "(withheld)")
+        self.assertNotIn(TAX_ID, json.dumps(entry))
+
+    def test_refuses_after_a_cut_off_redact_run(self):
+        folder = os.path.join(self.dir, "pile")
+        os.makedirs(folder)
+        self.write("pile/a.txt", "Bitte erste")
+        os.symlink(os.path.join(self.dir, "missing.txt"), os.path.join(folder, "z.txt"))  # a file that cannot be read
+        self.assertEqual(self.redact(folder).returncode, confidential.EXIT_USAGE)
+        proc = self.assemble()
+        self.assertEqual(proc.returncode, confidential.EXIT_USAGE)
+        self.assertIn("cut off", proc.stderr)
 
     def test_refuses_when_a_source_changed_or_redact_never_ran_or_a_page_failed(self):
         with open(self.paths[0], "a", encoding="utf-8") as f:
