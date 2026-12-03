@@ -153,7 +153,8 @@ what the agent sees**. Nothing is added to the store in this mode; it is only re
      cannot be computed without the key;
    - **two name rules** (they only ever replace more): (a) after a word of `name_leads` the run of up
      to three capitalised words on the same line is replaced even when listed (further leads in between
-     are skipped; the lead keeps the list's verdict); (b) of consecutive capitalised words on one line
+     are skipped, the gap may be a space, a full stop or a colon as in a form label `Name: Word Word`; the
+     lead keeps the list's verdict); (b) of consecutive capitalised words on one line
      (joined by one space, a hyphen, a comma and a space, or a full stop and a space; a single initial and a
      stored name count as members) all are kept or none is. Both also apply to the model's sender and
      title, where "kept" means what that field's own rule says;

@@ -672,7 +672,7 @@ def cmd_ingest(cfg, args):
 #: The only characters that may survive outside a letter or digit token: short runs of these.
 SAFE_PUNCT = frozenset(".,;:!?-–—()\"'„“”‚‘’/%&")
 ID_LEN = 8  # letters only, so that an id never looks like a number to a detector
-LEAD_GAPS = (" ", ". ", ".")  # between a lead and the word after it
+LEAD_GAPS = (" ", ". ", ".", ":", ": ")  # between a lead and the word after it
 RUN_GAPS = (" ", "-", ", ", ". ")  # between the words of one capitalised run
 NUM_SEPARATORS = frozenset(" -/'.")  # between digit groups of one number: "12 345", "12-345", "12.345"
 FIELD_MAX = {"sender": 60, "title": 80}

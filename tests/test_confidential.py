@@ -1192,6 +1192,15 @@ class RedactNameRules(RedactBase):
         text = self.text("Frau Dr. Herr Brauwick")
         self.assertRegex(text, r"^Frau Dr\. Herr \[word:[a-z]{8}\]$")
 
+    def test_a_lead_may_be_a_form_label_with_a_colon(self):
+        word = r"\[word:[a-z]{8}\]"
+        self.assertRegex(self.text("Herr: Brauwick Tolmer"), rf"^Herr: {word} {word}$")
+        self.assertRegex(self.text("Frau:Gaertner"), rf"^Frau:{word}$")
+
+    def test_a_colon_between_ordinary_capitalised_words_does_not_join_a_run(self):
+        self.assertTrue(self.text("Betrag: Qxzvk").startswith("Betrag: [word:"))
+        self.assertTrue(self.text("Betrag:Qxzvk").startswith("Betrag:[word:"))
+
     def test_a_lead_that_is_not_listed_is_not_kept(self):
         self.assertRegex(self.text("Qlord Brauwick"), r"^\[word:[a-z]{8}\] \[word:[a-z]{8}\]$")
 
