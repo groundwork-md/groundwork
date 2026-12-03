@@ -6,8 +6,10 @@ exit 2 blocks the call and shows stderr to the agent; exit 0 with no output lets
 other exit is a visible but non-blocking error. This guard exits 2 to deny.
 
 It denies any Bash, Read, Edit, Write, Grep, Glob or NotebookEdit call whose input names the
-configured `store` or `output_dir` path (case-insensitive, either slash style), except a Bash command
-that runs this skill's own `confidential.py` with an allowed subcommand and names only `output_dir`.
+configured `store`, `output_dir` or `work_dir` path (case-insensitive, either slash style), except a Bash
+command that runs this skill's own `confidential.py` with an allowed subcommand and names only
+`output_dir`. The work directory (the raw transcriptions of a redaction run, its key) has no exception:
+no command may name it.
 It matches paths in text, so an `ssh host '...'` command string is covered too.
 
 This protects against accidental exposure, not against a hostile agent: commands run as the user.
@@ -27,7 +29,7 @@ import confidential  # noqa: E402
 #: are left to the user.
 OWN_COMMAND = re.compile(
     r"skills/confidential/scripts/confidential\.py['\"]?\s+(?:--config\s+\S+\s+)*"
-    r"(?:store\s+(?:list|rename)|config|ingest|filter|render|exec)(?![\w-])")
+    r"(?:store\s+(?:list|rename)|config|ingest|redact|assemble|filter|render|exec)(?![\w-])")
 
 
 def norm(text):
@@ -72,6 +74,7 @@ def is_ancestor(candidate, protected_forms):
 def decide(event, cfg):
     """A reason string to deny with, or None to allow."""
     store, out = variants(cfg["store"]), variants(cfg["output_dir"])
+    work = variants(cfg["work_dir"]) if cfg.get("work_dir") else set()
     tool, tool_input = event.get("tool_name", ""), event.get("tool_input") or {}
     text = norm("\n".join(strings(tool_input)))
 
@@ -79,20 +82,22 @@ def decide(event, cfg):
         base = tool_input.get("path") or event.get("cwd") or ""
         literal = re.split(r"[*?\[{]", str(tool_input.get("pattern", "")))[0] if tool == "Glob" else ""
         for candidate in (base, literal):
-            if candidate and is_ancestor(candidate, store | out):
-                return "this search would reach the confidential store or output directory"
+            if candidate and is_ancestor(candidate, store | out | work):
+                return "this search would reach the confidential store, output or work directory"
 
     if tool == "Bash":
         for segment in re.split(r"[;&|\n]+", text):
             if references(segment, store):
                 return "this command names the confidential store path"
+            if references(segment, work):
+                return "this command names the confidential work directory"
             if references(segment, out) and not OWN_COMMAND.search(segment):
                 return ("this command names the confidential output directory; run the skill's own "
-                        "confidential.py (render, exec, filter, ingest, config, store list|rename) instead")
+                        "confidential.py (render, exec, filter, ingest, redact, assemble, config, store list|rename) instead")
         return None
 
-    if references(text, store | out):
-        return "this call names the confidential store or output directory; use the skill's commands"
+    if references(text, store | out | work):
+        return "this call names the confidential store, output or work directory; use the skill's commands"
     return None
 
 
