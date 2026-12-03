@@ -64,7 +64,10 @@ class FakeModel:
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
-                self.wfile.write(body)
+                try:
+                    self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass  # the client gave up first (a timeout test)
 
             def log_message(self, *_):
                 pass
@@ -903,7 +906,8 @@ class RedactStops(RedactBase):
         self.assertEqual(proc.returncode, confidential.EXIT_MODEL)
         records = self.records()
         self.assertEqual([r["status"] for r in records], ["failed"] * 4)
-        self.assertTrue(all(set(r) == {"source", "page", "pages", "status"} for r in records))
+        self.assertTrue(all(set(r) == {"source", "page", "pages", "status", "reason"} for r in records))
+        self.assertEqual([r["reason"] for r in records], ["fields-failed"] * 3 + ["skipped-after-failures"])
         self.assertNotIn("Qxzvk", proc.stdout + proc.stderr)
 
     def test_a_cut_off_reply_is_a_failure_and_the_run_stops_after_three(self):
@@ -1365,7 +1369,7 @@ class Assemble(RedactBase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(proc.stdout.splitlines(), [
             "document 1: ok (2 pages)", "document 2: ok (1 pages)", "set-aside file 1: ok (1 pages)",
-            "documents 2, set-aside files 1 (1 pages), dropped pages 0, failed 0"])
+            "documents 2, set-aside files 1 (1 pages, 0 by the plan), dropped pages 0, failed 0"])
         self.assertNoValue(proc.stdout)
         built = os.path.join(self.target, "Taxes", "2024", "Rechnung Alice Example.pdf")  # the name is filled locally
         with open(built, encoding="utf-8") as f:
@@ -1392,21 +1396,21 @@ class Assemble(RedactBase):
                      "twice")
 
     def test_refuses_a_page_that_is_neither_placed_nor_dropped(self):
-        self.refused(self.plan([{"pages": [{"source": "a.txt", "page": 1}], "name": "x"}]), "neither placed nor dropped")
+        self.refused(self.plan([{"pages": [{"source": "a.txt", "page": 1}], "name": "x"}]), "neither placed, dropped nor set aside")
 
     def test_refuses_a_dropped_page_without_a_reason_or_also_placed(self):
         both = [{"pages": [{"source": "a.txt", "page": 1}, {"source": "a.txt", "page": 2}, {"source": "b.txt", "page": 2}],
                  "name": "x"}]
         self.refused(self.plan(both, dropped=[{"source": "a.txt", "page": 1, "reason": "r"}]), "both placed and dropped")
         self.refused(self.plan([{"pages": [{"source": "a.txt", "page": 1}, {"source": "b.txt", "page": 2}], "name": "x"}],
-                               dropped=[{"source": "a.txt", "page": 2, "reason": " "}]), "needs a `reason`")
+                               dropped=[{"source": "a.txt", "page": 2, "reason": " "}]), "dropped without a `reason`")
 
     def test_refuses_to_place_or_drop_a_set_aside_page(self):
         self.refused(self.plan([{"pages": [{"source": "a.txt", "page": 1}, {"source": "a.txt", "page": 2},
-                                           {"source": "b.txt", "page": 1}], "name": "x"}]), "set aside")
+                                           {"source": "b.txt", "page": 1}], "name": "x"}]), "held back by its status")
         self.refused(self.plan([{"pages": [{"source": "a.txt", "page": 1}, {"source": "a.txt", "page": 2},
                                            {"source": "b.txt", "page": 2}], "name": "x"}],
-                               dropped=[{"source": "b.txt", "page": 1, "reason": "r"}]), "set-aside page")
+                               dropped=[{"source": "b.txt", "page": 1, "reason": "r"}]), "cannot be dropped")
 
     def test_refuses_a_path_that_leaves_the_output_directory(self):
         ok = [{"source": "a.txt", "page": 1}, {"source": "a.txt", "page": 2}, {"source": "b.txt", "page": 2}]
@@ -1473,7 +1477,8 @@ class Assemble(RedactBase):
             digest = hashlib.sha256(f.read()).digest()
         self.assertEqual(base64.b32decode(first["sha256_base32"].upper() + "===="), digest)
         self.assertEqual((second["path"], second["pages"]), ("Brief.pdf", 1))
-        self.assertEqual(manifest["set_aside"], {"files": 1, "pages": 1})
+        self.assertEqual(manifest["set_aside"]["files"], 1)
+        self.assertEqual(manifest["set_aside"]["pages"], 1)
         self.assertEqual(confidential.leak_check(confidential.load_config(self.config), self.stored(), manifest), (0, []))
         self.assertNoValue(json.dumps(manifest))
 
@@ -1515,7 +1520,8 @@ class Assemble(RedactBase):
     def test_refuses_while_a_page_failed(self):
         self.model.responder = lambda request: "broken"
         self.assertEqual(self.redact(self.scan("c.txt", "Bitte neu")).returncode, confidential.EXIT_MODEL)
-        self.refused(self.plan(), "failed in redact")
+        plan = self.plan([{"pages": [{"source": "c.txt", "page": 1}], "name": "x"}])
+        self.refused(plan, "page 1 of c.txt, which failed in redact")
 
     def test_a_failing_pdf_command_gives_a_failed_verdict_and_exit_4(self):
         fail = self.write("fail.py", "import sys\nsys.exit(1)\n")
@@ -1562,6 +1568,353 @@ class GuardWorkDir(GuardHelpers):
         self.config = self.write_config()
         self.allowed("Read", {"file_path": os.path.join(self.work, "x")})
         self.denied("Read", {"file_path": self.store})
+
+
+
+class FailedPageReasons(RedactBase):
+    def failing(self, **extra):
+        self.write_config(self.redact_extra(**extra))
+
+    def reason_of(self, proc):
+        (record,) = [r for r in self.records() if r["status"] == "failed"]
+        self.assertEqual(set(record), {"source", "page", "pages", "status", "reason"})
+        with open(os.path.join(self.work, "index.json"), encoding="utf-8") as f:
+            info = json.load(f)["sources"]["p.txt"]
+        self.assertEqual(info["reasons"], [record["reason"]])
+        self.assertIn(f"page 1 {record['reason']}", proc.stderr)
+        self.assertIn(f"failed by reason: {record['reason']} 1", proc.stderr)
+        self.assertNotIn("Qxzvk", proc.stdout + proc.stderr)
+        return record["reason"]
+
+    def run_one(self, config=None):
+        self.fields = {}
+        proc = self.redact(self.scan("p.txt", "Bitte Qxzvk"), config=config)
+        self.assertEqual(proc.returncode, confidential.EXIT_MODEL)
+        return proc
+
+    def test_each_reason_class_is_named_on_stderr_and_kept_in_the_index(self):
+        config = self.write_config(self.redact_extra(), endpoint="http://127.0.0.1:9/v1/chat/completions")
+        self.assertEqual(self.reason_of(self.run_one(config)), "fields-failed")
+        self.write_config(self.redact_extra())
+        self.model.finish = "length"
+        shutil.rmtree(self.work)
+        self.assertEqual(self.reason_of(self.run_one()), "fields-cut-off")
+        self.model.finish = "stop"
+        self.model.responder = lambda request: "not json {"
+        shutil.rmtree(self.work)
+        self.assertEqual(self.reason_of(self.run_one()), "fields-unparsable")
+
+    def test_a_timeout_is_its_own_class(self):
+        import time
+        self.write_config(self.redact_extra(timeout_s=1))
+        self.model.responder = lambda request: time.sleep(2) or "{}"
+        self.assertEqual(self.reason_of(self.run_one()), "fields-timeout")
+
+    def test_a_failed_transcription_is_told_apart_from_failed_fields(self):
+        path = os.path.join(self.dir, "s.png")
+        with open(path, "wb") as f:
+            f.write(b"\x89PNG one")
+        self.images[b"\x89PNG one"] = "Bitte Qxzvk"
+        self.model.finish = "length"
+        proc = self.redact(path)
+        (record,) = self.records()
+        self.assertEqual((record["status"], record["reason"]), ("failed", "transcription-cut-off"))
+        self.assertIn("page 1 transcription-cut-off", proc.stderr)
+
+    def test_a_source_that_cannot_be_opened_names_its_class(self):
+        broken = self.write("fail.py", "import sys\nsys.exit(1)\n")
+        self.write_config(self.redact_extra(text_command=f'["{sys.executable}", "{broken}", "{{in}}"]'))
+        path = self.write("x.pdf", "%PDF")
+        proc = self.redact(path)
+        (record,) = self.records()
+        self.assertEqual((record["pages"], record["reason"]), (None, "source-failed"))
+        self.assertIn("x.pdf: ? pages; failed 1 (source-failed)", proc.stderr)
+
+    def test_pages_skipped_after_repeated_failures_say_so(self):
+        self.model.responder = lambda request: "not json"
+        proc = self.redact(self.scan("a.txt", *["Bitte Qxzvk"] * 5))
+        self.assertEqual([r["reason"] for r in self.records()], ["fields-unparsable"] * 3 + ["skipped-after-failures"] * 2)
+        self.assertIn("failed by reason: fields-unparsable 3, skipped-after-failures 2", proc.stderr)
+
+
+class AssembleSetAside(RedactBase):
+    BUILD = "import json, sys\nspec = json.load(open(sys.argv[1]))\nopen(sys.argv[2], 'w').write(json.dumps(spec))\n"
+
+    def setUp(self):
+        super().setUp()
+        self.builder = self.write("build.py", self.BUILD)
+        self.write_config(self.redact_extra() + f'pdf_command = ["{sys.executable}", "{self.builder}", "{{spec}}", "{{out}}"]\n')
+        self.fields["Bitte other"] = {"addressee": "Carol Other"}
+        self.paths = [self.scan("a.txt", "Bitte erste", "Bitte zweite", "Bitte dritte"),
+                      self.scan("b.txt", "Bitte other", "Bitte vierte")]
+        self.assertEqual(self.redact(*self.paths).returncode, 0)
+        self.target = os.path.join(self.out, "sorted")
+
+    def plan(self, documents, dropped=(), set_aside=None):
+        path = os.path.join(self.agent, "plan.json")
+        body = {"documents": documents, "dropped": list(dropped)}
+        if set_aside is not None:
+            body["set_aside"] = set_aside
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(body, f)
+        return path
+
+    def doc(self, *pages):
+        return [{"pages": [{"source": s, "page": n} for s, n in pages], "name": "x"}]
+
+    def assemble(self, plan):
+        return self.run_cli("assemble", plan, "--out", self.target)
+
+    def refused(self, plan, *contains):
+        proc = self.assemble(plan)
+        self.assertEqual(proc.returncode, confidential.EXIT_USAGE, proc.stdout + proc.stderr)
+        self.assertIn("plan refused", proc.stderr)
+        for text in contains:
+            self.assertIn(text, proc.stderr)
+        self.assertFalse(os.path.exists(self.target))
+
+    def aside(self, source, page, reason="cannot judge"):
+        return {"source": source, "page": page, "reason": reason}
+
+    def manifest(self):
+        with open(os.path.join(self.target, "manifest.json"), encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_a_page_set_aside_by_the_plan_goes_with_the_held_back_page_of_its_source(self):
+        plan = self.plan(self.doc(("a.txt", 1), ("b.txt", 2)), [self.aside("a.txt", 3, "x")][:0],
+                         set_aside=[self.aside("a.txt", 2, "page of credentials"), self.aside("a.txt", 3)])
+        proc = self.assemble(plan)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("set-aside files 2 (3 pages, 2 by the plan)", proc.stdout)
+        with open(os.path.join(self.work, "set-aside", "a.txt.pdf"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["pages"], [{"path": self.paths[0], "page": 2}, {"path": self.paths[0], "page": 3}])
+        manifest = self.manifest()
+        self.assertEqual(manifest["set_aside"]["by_plan"], 2)
+        self.assertEqual(manifest["set_aside"]["items"][0], {
+            "source": "a.txt", "page": 2, "file": "set-aside/a.txt.pdf", "position": 1, "by": "plan",
+            "reason": "page of credentials"})
+        self.assertEqual(manifest["dropped"], 0)
+
+    def test_held_back_and_planned_pages_share_one_file_in_source_order(self):
+        plan = self.plan(self.doc(("a.txt", 1), ("a.txt", 2), ("a.txt", 3)), set_aside=[self.aside("b.txt", 2)])
+        self.assertEqual(self.assemble(plan).returncode, 0)
+        items = self.manifest()["set_aside"]["items"]
+        self.assertEqual([(i["page"], i["position"], i["by"], i["reason"]) for i in items],
+                         [(1, 1, "status", "held back: other-addressee"), (2, 2, "plan", "cannot judge")])
+        self.assertEqual({i["file"] for i in items}, {"set-aside/b.txt.pdf"})
+
+    def test_a_reason_that_trips_the_filter_is_not_written(self):
+        plan = self.plan(self.doc(("a.txt", 1), ("a.txt", 2), ("b.txt", 2)), set_aside=[self.aside("a.txt", 3, f"id {TAX_ID}")])
+        self.assertEqual(self.assemble(plan).returncode, 0)
+        with open(os.path.join(self.target, "manifest.json"), encoding="utf-8") as f:
+            raw = f.read()
+        self.assertNotIn(TAX_ID, raw)
+        self.assertIn("(withheld by filter)", raw)
+
+    def test_a_page_is_exactly_one_of_placed_dropped_set_aside_or_held_back(self):
+        everything = [("a.txt", 1), ("a.txt", 2), ("a.txt", 3), ("b.txt", 2)]
+        self.refused(self.plan(self.doc(*everything), set_aside=[self.aside("a.txt", 1)]),
+                     "page 1 of a.txt", "also sets aside")
+        self.refused(self.plan(self.doc(*everything[1:]), [{"source": "a.txt", "page": 1, "reason": "r"}],
+                               set_aside=[self.aside("a.txt", 1)]), "page 1 of a.txt is both dropped and set aside")
+        self.refused(self.plan(self.doc(*everything[1:]), set_aside=[self.aside("a.txt", 1), self.aside("a.txt", 1)]),
+                     "page 1 of a.txt is set aside twice")
+        self.refused(self.plan(self.doc(*everything), set_aside=[self.aside("b.txt", 1)]),
+                     "page 1 of b.txt is already held back by its status (other-addressee)")
+        self.refused(self.plan(self.doc(*everything[1:]), set_aside=[self.aside("a.txt", 1, " ")]),
+                     "page 1 of a.txt is set aside without a `reason`")
+        self.refused(self.plan(self.doc(*everything[1:]), set_aside=[self.aside("a.txt", 9)]), "does not exist")
+        self.refused(self.plan(self.doc(*everything[1:]), set_aside="a.txt"), "lists")
+        self.refused(self.plan(self.doc(*everything[1:])), "page 1 of a.txt is neither placed, dropped nor set aside")
+
+    def fail_one_page(self):
+        self.model.responder = lambda request: "not json" if request["messages"][-1]["content"] == "Bitte neu" else self.respond(request)
+        self.paths.append(self.scan("c.txt", "Bitte neu", "Bitte letzte"))
+        self.assertEqual(self.redact(*self.paths).returncode, confidential.EXIT_MODEL)
+
+    def test_a_failed_page_blocks_assemble_unless_the_plan_sets_it_aside(self):
+        self.fail_one_page()
+        rest = [("a.txt", 1), ("a.txt", 2), ("a.txt", 3), ("b.txt", 2), ("c.txt", 2)]
+        self.refused(self.plan(self.doc(*rest)), "page 1 of c.txt failed in redact (fields-unparsable)",
+                     "set_aside")
+        self.refused(self.plan(self.doc(*rest, ("c.txt", 1))), "document 1 uses page 1 of c.txt, which failed in redact")
+        proc = self.assemble(self.plan(self.doc(*rest), [{"source": "c.txt", "page": 1, "reason": "r"}]))
+        self.assertEqual(proc.returncode, confidential.EXIT_USAGE)
+        self.assertIn("page 1 of c.txt failed in redact (fields-unparsable) and cannot be dropped", proc.stderr)
+        self.assertFalse(os.path.exists(self.target))
+        proc = self.assemble(self.plan(self.doc(*rest), set_aside=[self.aside("c.txt", 1, "unreadable")]))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn({"source": "c.txt", "page": 1, "file": "set-aside/c.txt.pdf", "position": 1, "by": "plan",
+                       "reason": "unreadable"}, self.manifest()["set_aside"]["items"])
+
+    def test_a_source_that_failed_as_a_whole_cannot_be_set_aside(self):
+        broken = self.write("fail.py", "import sys\nsys.exit(1)\n")
+        self.write_config(self.redact_extra() + f'pdf_command = ["{sys.executable}", "{self.builder}", "{{spec}}", "{{out}}"]\n'
+                          f'text_command = ["{sys.executable}", "{broken}", "{{in}}"]\n')
+        self.assertEqual(self.redact(self.write("x.pdf", "%PDF")).returncode, confidential.EXIT_MODEL)
+        self.refused(self.plan(self.doc(("x.pdf", 1))), "the source x.pdf failed in redact (source-failed)")
+
+    def test_an_index_from_before_the_reasons_still_refuses_a_failed_page_by_name(self):
+        self.fail_one_page()
+        index = os.path.join(self.work, "index.json")
+        with open(index, encoding="utf-8") as f:
+            data = json.load(f)
+        for info in data["sources"].values():
+            info.pop("reasons", None)
+        with open(index, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        self.refused(self.plan(self.doc(("a.txt", 1), ("a.txt", 2), ("a.txt", 3), ("b.txt", 2), ("c.txt", 2))),
+                     "page 1 of c.txt failed in redact (no reason recorded)")
+
+
+MNEMONIC = "marlo tivek bonaz quelm drisk fenno gavit hulop jerin kovat lumbo nerit".split()
+SEED_LIST = MNEMONIC + "ostav pelik rusen sabek tolva ulmin vexor wimak about above all also after again any art answer almost able act add age air".split()
+ENGLISH = ("Above all, the answer about the notice is also clear. We almost added the age of the account after "
+           "the payment, and any art of the matter is again about the air in the office. It is able to act, "
+           "so please add all of it to the file before the end of the month.")
+GERMAN = ("Sehr geehrte Frau Beispiel, wir bestaetigen den Eingang Ihrer Zahlung. Der Betrag wurde am Montag "
+          "gebucht und die Rechnung ist damit ausgeglichen. Bitte beachten Sie, dass die Art der Buchung im "
+          "naechsten Monat noch einmal angezeigt wird, auch wenn alle Posten bereits erledigt sind.")
+
+
+class SeedWordList(unittest.TestCase):
+    WORDS = {w for w in SEED_LIST}
+
+    def check(self, text):
+        return confidential._mnemonic_run(text, self.WORDS)
+
+    def test_layouts_that_the_line_rule_does_not_know(self):
+        two = "\n".join(f"{i}. {MNEMONIC[i - 1]} {i + 1}. {MNEMONIC[i]}" for i in range(1, 12, 2))
+        table = "| No | Word |\n" + "\n".join(f"| {i} | {w.capitalize()} |" for i, w in enumerate(MNEMONIC, 1))
+        framed = "Your recovery list\n\n" + ", ".join(w.upper() for w in MNEMONIC) + "\n\nKeep this page safe. Page 1/1"
+        for text in (two, table, framed, "\n".join(f"{i}) {w}" for i, w in enumerate(MNEMONIC[:6], 1)) + "\nand\n" + " ".join(MNEMONIC[6:])):
+            self.assertFalse(confidential._layout_seed(text), text)
+            self.assertTrue(self.check(text), text)
+            self.assertTrue(confidential.seed_phrase_suspected(text, self.WORDS))
+
+    def test_a_word_split_by_a_cell_border_still_counts(self):
+        words = list(MNEMONIC)
+        words[3:5] = ["que", "lm", "dri", "sk"]
+        self.assertTrue(self.check(" | ".join(words)))
+
+    def test_up_to_two_single_misread_words_are_tolerated(self):
+        one = MNEMONIC[:5] + ["xxqz"] + MNEMONIC[6:]
+        two = MNEMONIC[:2] + ["xxqz"] + MNEMONIC[3:7] + ["yyqz"] + MNEMONIC[8:]
+        self.assertTrue(self.check(" ".join(one)))
+        self.assertTrue(self.check(" ".join(two)))
+
+    def test_two_in_a_row_or_a_third_interruption_or_eleven_words_do_not_count(self):
+        self.assertFalse(self.check(" ".join(MNEMONIC[:5] + ["xxqz", "yyqz"] + MNEMONIC[7:])))
+        three = [("xxqz" if i in (2, 5, 8) else w) for i, w in enumerate(MNEMONIC)]
+        self.assertFalse(self.check(" ".join(three)))
+        self.assertFalse(self.check(" ".join(MNEMONIC[:11])))
+        self.assertFalse(self.check(" ".join(MNEMONIC[:6]) + "\n\n" + "xxqz yyqz " + " ".join(MNEMONIC[6:11])))
+
+    def test_ordinary_english_and_german_prose_is_not_a_phrase(self):
+        for text in (ENGLISH, GERMAN, ENGLISH + "\n" + GERMAN):
+            self.assertFalse(self.check(text))
+            self.assertFalse(confidential.seed_phrase_suspected(text, self.WORDS))
+
+    def test_without_a_list_only_the_line_rule_applies(self):
+        text = "\n".join(f"{i}. {MNEMONIC[i - 1]} {i + 1}. {MNEMONIC[i]}" for i in range(1, 12, 2))
+        self.assertFalse(confidential.seed_phrase_suspected(text))
+        self.assertFalse(confidential.seed_phrase_suspected(text, set()))
+        self.assertTrue(confidential.seed_phrase_suspected(" ".join(["abcdef"] * 12)))
+
+
+class SeedPageRules(RedactBase):
+    def setUp(self):
+        super().setUp()
+        self.seed_list = self.write("seed.txt", "\n".join(SEED_LIST) + "\n")
+        self.odd = "Recovery list\n" + "\n".join(f"{i}. {MNEMONIC[i - 1]} {i + 1}. {MNEMONIC[i]}" for i in range(1, 12, 2))
+
+    def configure(self, **extra):
+        self.write_config(self.redact_extra(**extra))
+
+    def cached(self):
+        out = []
+        for root, _, names in os.walk(os.path.join(self.work, "pages")):
+            for n in names:
+                if n != "meta.json":
+                    with open(os.path.join(root, n), encoding="utf-8") as f:
+                        out.append(json.load(f))
+        return out
+
+    def assertNoPhraseOnDisk(self):
+        for top in (self.work, self.agent):
+            for root, _, names in os.walk(top):
+                for n in names:
+                    with open(os.path.join(root, n), "rb") as f:
+                        data = f.read()
+                    for word in MNEMONIC:
+                        self.assertNotIn(word.encode(), data, os.path.join(root, n))
+
+    def test_a_page_in_an_odd_layout_is_a_seed_phrase_with_the_list_and_not_without(self):
+        self.configure()
+        self.assertEqual(self.one(self.odd)["status"], "ok")  # the layout rule alone misses it
+        self.configure(seed_wordlists=f'["{self.seed_list}"]')
+        hits = self.model.hits
+        self.assertEqual(self.one(self.odd)["status"], "seed-phrase")
+        self.assertEqual(self.model.hits, hits)  # judged on the text: no model call for the fields
+        self.assertEqual(self.cached(), [{"seed": True}])
+        self.assertNoPhraseOnDisk()
+
+    def test_a_cache_from_before_is_judged_again_without_the_model(self):
+        self.configure()
+        self.assertEqual(self.one(self.odd)["status"], "ok")
+        self.assertIn("text", self.cached()[0])
+        self.configure(seed_wordlists=f'["{self.seed_list}"]')
+        hits = self.model.hits
+        proc = self.redact(os.path.join(self.dir, "p.txt"))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual([r["status"] for r in self.records()], ["seed-phrase"])
+        self.assertEqual((self.model.hits, self.cached()), (hits, [{"seed": True}]))
+        self.assertNoPhraseOnDisk()
+
+    def test_a_set_aside_word_in_the_text_sets_the_page_aside_without_the_model(self):
+        self.configure(set_aside_words='["recovery phrase", "Wiederherstellungsphrase"]')
+        hits = self.model.hits
+        self.assertEqual(self.one("Ihre WIEDERHERSTELLUNGSPHRASE:\nBitte notieren")["status"], "seed-phrase")
+        self.assertEqual(self.one("Your Recovery-Phrase\nBitte")["status"], "seed-phrase")
+        self.assertEqual(self.model.hits, hits)
+        self.assertEqual(self.cached(), [{"seed": True}])
+
+    def test_a_set_aside_word_in_the_models_title_or_category_drops_the_text_again(self):
+        self.configure(set_aside_words='["recovery phrase"]')
+        for field in ("title", "category"):
+            record = self.one("Bitte Rechnung zwei", **{field: "Recovery phrase list"})
+            self.assertEqual(record["status"], "seed-phrase", field)
+            self.assertEqual(self.cached(), [{"seed": True}], field)
+
+    def test_a_page_without_the_words_is_not_touched(self):
+        self.configure(set_aside_words='["recovery phrase"]', seed_wordlists=f'["{self.seed_list}"]')
+        self.assertEqual(self.one(ENGLISH)["status"], "ok")
+        self.assertEqual(self.one(GERMAN)["status"], "ok")
+
+    def test_an_unreadable_or_empty_seed_list_stops_the_run_before_any_page(self):
+        for content in (None, "# nothing\n"):
+            if content is None:
+                listed = os.path.join(self.dir, "missing.txt")
+            else:
+                listed = self.write("empty.txt", content)
+            self.configure(seed_wordlists=f'["{listed}"]')
+            hits = self.model.hits
+            proc = self.redact(self.scan("p.txt", "Bitte"))
+            self.assertEqual(proc.returncode, confidential.EXIT_USAGE, proc.stderr)
+            self.assertEqual(self.model.hits, hits)
+
+    def test_ingest_uses_the_list_too(self):
+        self.configure(seed_wordlists=f'["{self.seed_list}"]')
+        proc = self.run_cli("ingest", self.write("odd.txt", self.odd))
+        self.assertEqual(proc.returncode, confidential.EXIT_SEED)
+        self.assertFalse(os.path.exists(self.store + ".x"))
+
+    def test_the_new_keys_must_be_lists_of_strings(self):
+        for key in ("seed_wordlists", "set_aside_words"):
+            self.configure(**{key: '"x"'})
+            proc = self.run_cli("config")
+            self.assertEqual(proc.returncode, confidential.EXIT_USAGE)
+            self.assertIn(f"{key} must be a list of strings", proc.stderr)
 
 
 if __name__ == "__main__":

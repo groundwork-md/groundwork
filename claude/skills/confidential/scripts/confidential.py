@@ -40,16 +40,17 @@ MIN_MATCH = 4  # a stored value shorter than this is not matched by the filter (
 KEYS = {"enabled", "endpoint", "model", "store", "output_dir", "store_backend", "text_command",
         "label_only", "detectors", "timeout_s", "request_options", "image_command", "visible_kinds",
         "work_dir", "wordlists", "wordlist_deny", "label_only_words", "own_identities", "year_range", "pdf_command",
-        "name_leads"}
+        "name_leads", "seed_wordlists", "set_aside_words"}
 EXIT_BLOCKED, EXIT_USAGE, EXIT_SEED, EXIT_MODEL = 1, 2, 3, 4
 
 
 class UserError(Exception):
     """An error whose message is written by this program and never contains document content."""
 
-    def __init__(self, message, code=EXIT_USAGE):
+    def __init__(self, message, code=EXIT_USAGE, cause="failed"):
         super().__init__(message)
         self.code = code
+        self.cause = cause  # why a model or command step failed: failed, timeout, cut-off, unparsable, stopped
 
 
 # ------------------------------------------------------------------------------------------ config
@@ -109,16 +110,18 @@ def load_config(config_path=None):
            "text_command": [], "label_only": [], "detectors": [], "timeout_s": 120,
            "request_options": {}, "image_command": [], "visible_kinds": [], "work_dir": "", "wordlists": [],
            "wordlist_deny": [], "label_only_words": [], "own_identities": [], "year_range": [1990, 2039],
-           "pdf_command": [], "name_leads": []}
+           "pdf_command": [], "name_leads": [], "seed_wordlists": [], "set_aside_words": []}
     cfg.update(raw)
     cfg["_source"] = source
     for key in ("store", "output_dir", "work_dir"):
         if cfg[key]:
             cfg[key] = absolute(cfg[key])
-    for key in ("wordlists", "wordlist_deny", "label_only_words", "own_identities", "pdf_command", "name_leads"):
+    for key in ("wordlists", "wordlist_deny", "label_only_words", "own_identities", "pdf_command", "name_leads",
+                "seed_wordlists", "set_aside_words"):
         if not isinstance(cfg[key], list) or not all(isinstance(v, str) for v in cfg[key]):
             raise UserError(f"{key} must be a list of strings")
-    cfg["wordlists"], cfg["wordlist_deny"] = ([absolute(p) for p in cfg[k]] for k in ("wordlists", "wordlist_deny"))
+    cfg["wordlists"], cfg["wordlist_deny"], cfg["seed_wordlists"] = (
+        [absolute(p) for p in cfg[k]] for k in ("wordlists", "wordlist_deny", "seed_wordlists"))
     years = cfg["year_range"]
     if not (isinstance(years, list) and len(years) == 2 and all(type(y) is int for y in years) and 0 < years[0] <= years[1] < 10000):
         raise UserError("year_range must be [first, last], two years")
@@ -385,7 +388,11 @@ def detect(text, extra=()):
     return sorted(out, key=lambda f: f[2])
 
 
-def seed_phrase_suspected(text):
+MNEMONIC_MIN = 12  # shortest phrase: words in the run, interruptions included
+MNEMONIC_GAPS = 2  # misread words a run may hold, each between two list words
+
+
+def _layout_seed(text):
     """12, 18 or 24 lowercase words laid out as a list: on one line, or one per line (numbered or not)."""
     run = 0
     for line in text.splitlines():
@@ -398,6 +405,65 @@ def seed_phrase_suspected(text):
         if run in (12, 18, 24):
             return True
     return False
+
+
+def _mnemonic_run(text, words):
+    """True when, in reading order and whatever the layout, a run of MNEMONIC_MIN words or more belongs to WORDS
+    (a set of folded words). Digits, punctuation and case are ignored. A run may hold up to MNEMONIC_GAPS single
+    words that are not in the list (a misread word, a numbering letter), never two in a row. A non-member that
+    makes a list word together with the word after it (a cell border that split a word) counts as one member."""
+    tokens = [fold(t) for t in _letters(text)]
+    members, gaps, pending, i = 0, 0, False, 0
+    while i < len(tokens):
+        joined = tokens[i] not in words and i + 1 < len(tokens) and tokens[i] + tokens[i + 1] in words
+        if tokens[i] in words or joined:
+            i += 1 + joined
+            if pending and gaps == MNEMONIC_GAPS:
+                members, gaps = 0, 0  # a third interruption: the run so far ends here
+            elif pending:
+                gaps += 1
+            members, pending = members + 1, False
+            if members + gaps >= MNEMONIC_MIN:
+                return True
+        else:
+            i += 1
+            if pending or not members:
+                members, gaps = 0, 0  # two in a row, or no run yet
+                pending = False
+            else:
+                pending = True
+    return False
+
+
+def seed_phrase_suspected(text, words=()):
+    """A recovery phrase in TEXT: the layout rule always; the word-list rule too when WORDS (a set of folded
+    words of a mnemonic list) is given."""
+    return _layout_seed(text) or (bool(words) and _mnemonic_run(text, words))
+
+
+def seed_words(cfg):
+    """The folded words of the configured `seed_wordlists` (empty: none configured), read once."""
+    if "_seed_words" not in cfg:
+        words = set().union(set(), *(read_list(p) for p in cfg["seed_wordlists"]))
+        if cfg["seed_wordlists"] and not words:
+            raise UserError("the configured seed_wordlists are empty")
+        cfg["_seed_words"] = words
+    return cfg["_seed_words"]
+
+
+def _has_phrase(phrases, text):
+    """True when one of PHRASES (words in a row, case, umlauts and punctuation ignored) is in TEXT."""
+    folded = " " + " ".join(fold(w) for w in _letters(text)) + " "
+    return any(f" {' '.join(fold(x) for x in _letters(p))} " in folded for p in phrases if _letters(p))
+
+
+def page_is_seed(cfg, text, fields=None):
+    """A page that must be treated as a recovery phrase: its text fits the layout rule or the word-list rule, or
+    its text, title or category holds one of `set_aside_words`. FIELDS are the model's fields, if any."""
+    if seed_phrase_suspected(text, seed_words(cfg)):
+        return True
+    shown = [text] + [fields[k] for k in ("title", "category") if isinstance(fields, dict) and isinstance(fields.get(k), str)]
+    return any(_has_phrase(cfg["set_aside_words"], t) for t in shown)
 
 
 # ---------------------------------------------------------------------------------------- filter
@@ -476,8 +542,10 @@ def transcribe(cfg, data, mime):
 def _run(cfg, name, argv):
     try:
         proc = subprocess.run(argv, capture_output=True, timeout=cfg["timeout_s"])
-    except (OSError, subprocess.TimeoutExpired):
-        raise UserError(f"{name} could not run or timed out", EXIT_MODEL) from None
+    except subprocess.TimeoutExpired:
+        raise UserError(f"{name} timed out", EXIT_MODEL, "timeout") from None
+    except OSError:
+        raise UserError(f"{name} could not run", EXIT_MODEL) from None
     if proc.returncode != 0:
         raise UserError(f"{name} failed (exit {proc.returncode})", EXIT_MODEL)
     return proc.stdout.decode("utf-8", errors="replace")
@@ -533,14 +601,15 @@ def _post(cfg, body):
             choice = json.load(response)["choices"][0]
         if choice.get("finish_reason") == "length":
             raise UserError("the model's reply was cut off (output or context limit; a reasoning mode can use it "
-                            "up); nothing was stored", EXIT_MODEL)
+                            "up); nothing was stored", EXIT_MODEL, "cut-off")
         content = choice["message"]["content"]
         if not isinstance(content, str):
             raise ValueError
         return content
-    except (OSError, urllib.error.URLError, ValueError, KeyError, IndexError, TypeError):
+    except (OSError, urllib.error.URLError, ValueError, KeyError, IndexError, TypeError) as err:
+        timed_out = isinstance(err, TimeoutError) or isinstance(getattr(err, "reason", None), TimeoutError)
         raise UserError("the local model is unreachable or returned unusable output; nothing was stored",
-                        EXIT_MODEL) from None
+                        EXIT_MODEL, "timeout" if timed_out else "failed") from None
 
 
 def ask_model(cfg, text, prompt=PROMPT, schema=SCHEMA, name="document"):
@@ -557,7 +626,7 @@ def ask_model(cfg, text, prompt=PROMPT, schema=SCHEMA, name="document"):
         return data
     except ValueError:
         raise UserError("the local model is unreachable or returned unusable output; nothing was stored",
-                        EXIT_MODEL) from None
+                        EXIT_MODEL, "unparsable") from None
 
 
 def _clean_kind(raw):
@@ -601,7 +670,7 @@ def scrub_stored(s, entries, mark=lambda name: "{{" + name + "}}"):
 def cmd_ingest(cfg, args):
     need(cfg, "endpoint", "model", "store", "store_backend")
     text = read_text(cfg, args.file)
-    if seed_phrase_suspected(text):
+    if seed_phrase_suspected(text, seed_words(cfg)):
         print(f"seed-phrase suspected in {args.file}")
         return EXIT_SEED
     found = detect(text, cfg["_detectors"])
@@ -1250,9 +1319,23 @@ def source_labels(files, entries, cfg):
     return labels
 
 
+def reason_class(step, err):
+    """A fixed class for a failed step (`source`, `transcription` or `fields`): never the content of a page or of
+    the model's answer, and not the error's own text."""
+    if err.cause == "stopped":
+        return "skipped-after-failures"
+    return f"{step}-{err.cause}" if err.cause in ("timeout", "cut-off", "unparsable") else f"{step}-failed"
+
+
+def failed_note(statuses, reasons):
+    """`page 5 fields-timeout, page 9 transcription-failed` for the failed pages of one source."""
+    return ", ".join(f"page {n} {r}" for n, (s, r) in enumerate(zip(statuses, reasons), 1) if s == "failed")
+
+
 def cmd_redact(cfg, args):
     need(cfg, "endpoint", "model", "store", "store_backend", "work_dir")
     allowed, denied = load_wordlists(cfg)
+    seed_words(cfg)  # a configured list that cannot be read stops the run before any page
     out_dir = absolute(args.out)
     check_redact_dirs(cfg, out_dir)
     entries = load_entries(cfg)  # read only: this mode adds nothing to the store
@@ -1285,8 +1368,12 @@ def cmd_redact(cfg, args):
 
     def progress(label, first):
         mine = [r["status"] for r in records[first:]]
-        print(f"{label}: {index[label]['pages'] if index[label]['pages'] is not None else '?'} pages; "
-              + ", ".join(f"{s} {mine.count(s)}" for s in RECORD_STATUSES if mine.count(s)), file=sys.stderr, flush=True)
+        info = index[label]
+        note = failed_note(info["status"], info["reasons"]) if info["reasons"] else info.get("reason", "")
+        why = f" ({note})" if note else ""
+        print(f"{label}: {info['pages'] if info['pages'] is not None else '?'} pages; "
+              + ", ".join(f"{s} {mine.count(s)}" for s in RECORD_STATUSES if mine.count(s)) + why,
+              file=sys.stderr, flush=True)
         flush(False)
 
     for path in files:
@@ -1299,30 +1386,36 @@ def cmd_redact(cfg, args):
         if not done:
             try:
                 if stopped:
-                    raise UserError("stopped after repeated failures", EXIT_MODEL)
+                    raise UserError("stopped after repeated failures", EXIT_MODEL, "stopped")
                 source = PageSource(cfg, path)
                 meta = {"pages": source.count}
                 _write_json(os.path.join(folder, "meta.json"), meta)
             except UserError as err:
                 if err.code != EXIT_MODEL:
                     raise
-                records.append({"source": label, "page": None, "pages": None, "status": "failed"})
-                index[label] = {"path": path, "hash": digest, "pages": None, "status": ["failed"]}
+                reason = reason_class("source", err)
+                records.append({"source": label, "page": None, "pages": None, "status": "failed", "reason": reason})
+                index[label] = {"path": path, "hash": digest, "pages": None, "status": ["failed"], "reasons": [],
+                                "reason": reason}
                 progress(label, first)
                 continue
-        count, statuses = meta["pages"], []
+        count, statuses, reasons = meta["pages"], [], []
         try:
             for number in range(1, count + 1):
                 cache_path = os.path.join(folder, f"{number}.json")
                 cached = _read_json(cache_path) or {}
                 record = {"source": label, "page": number, "pages": count}
+                step = "transcription"
                 try:
+                    if not cached.get("seed") and "text" in cached and page_is_seed(cfg, cached["text"], cached.get("fields")):
+                        cached = {"seed": True}  # a cache from before the check: judged again, no model, text dropped
+                        _write_json(cache_path, cached)
                     if not cached.get("seed") and ("text" not in cached or "fields" not in cached) and stopped:
-                        raise UserError("stopped after repeated failures", EXIT_MODEL)
+                        raise UserError("stopped after repeated failures", EXIT_MODEL, "stopped")
                     if "text" not in cached and not cached.get("seed"):
-                        cached["text"] = source.transcript(number - 1)
-                        if seed_phrase_suspected(cached["text"]):
-                            cached = {"seed": True}  # the phrase itself is never kept
+                        text = source.transcript(number - 1)
+                        # the phrase itself is never kept
+                        cached = {"seed": True} if page_is_seed(cfg, text) else {"text": text}
                         _write_json(cache_path, cached)
                     if cached.get("seed"):
                         record["status"] = "seed-phrase"
@@ -1330,10 +1423,16 @@ def cmd_redact(cfg, args):
                         record["status"] = "blank"
                     else:
                         if "fields" not in cached:
+                            step = "fields"
                             cached["fields"] = ask_model(cfg, cached["text"], fields_prompt(cfg), FIELDS_SCHEMA, "page")
+                            if page_is_seed(cfg, cached["text"], cached["fields"]):
+                                cached = {"seed": True}
                             _write_json(cache_path, cached)
-                        record = filter_record(cfg, entries, build_record(
-                            cfg, red, own, label, number, count, cached["text"], cached["fields"]))
+                        if cached.get("seed"):
+                            record["status"] = "seed-phrase"
+                        else:
+                            record = filter_record(cfg, entries, build_record(
+                                cfg, red, own, label, number, count, cached["text"], cached["fields"]))
                     in_a_row = 0
                 except UserError as err:
                     if err.code != EXIT_MODEL:
@@ -1341,17 +1440,22 @@ def cmd_redact(cfg, args):
                     in_a_row += 1
                     stopped = stopped or in_a_row >= MAX_FAILURES_IN_A_ROW
                     record["status"] = "failed"
+                    record["reason"] = reason_class(step, err)
                 records.append(record)
                 statuses.append(record["status"])
+                reasons.append(record.get("reason", "") if record["status"] == "failed" else "")
         finally:
             if source:
                 source.close()
-        index[label] = {"path": path, "hash": digest, "pages": count, "status": statuses}
+        index[label] = {"path": path, "hash": digest, "pages": count, "status": statuses, "reasons": reasons}
         progress(label, first)
 
     counts = flush(True)
     print(f"redacted {len(records)} pages of {len(files)} files: "
           + ", ".join(f"{s} {n}" for s, n in counts.items() if n) + "; records in " + os.path.join(out_dir, "records.jsonl"))
+    why = sorted(r["reason"] for r in records if r["status"] == "failed")
+    if why:
+        print("failed by reason: " + ", ".join(f"{r} {why.count(r)}" for r in sorted(set(why))), file=sys.stderr)
     return EXIT_MODEL if counts["failed"] else 0
 
 
@@ -1383,14 +1487,42 @@ def fill_name(raw, entries, what):
     return PLACEHOLDER_RE.sub(fill, raw)
 
 
+def _named(label, number, index):
+    """`page 3 of scan.pdf` for a page the plan names, if it exists; a plan's own text is never echoed otherwise."""
+    return f"page {number} of {label}" if label in index else "a page"
+
+
+def _failed_reason(info, number):
+    reasons = info.get("reasons") or []
+    return reasons[number - 1] if number <= len(reasons) and reasons[number - 1] else "no reason recorded"
+
+
 def check_plan(plan, index, entries):
-    """The documents to build as (folder parts, file name, [(source, page)]) and the dropped pages, after every
-    check of the plan. Any refusal raises `plan refused: ...` and builds nothing."""
+    """The documents to build as (folder parts, file name, [(source, page)], raw name), the dropped pages and the
+    pages the plan sets aside ({(source, page): reason}), after every check of the plan. A page is exactly one of:
+    placed, dropped, set aside by the plan, held back by its status. Any refusal raises `plan refused: ...`
+    and builds nothing."""
     if not isinstance(plan, dict) or not isinstance(plan.get("documents"), list) or not plan["documents"] \
-            or not isinstance(plan.get("dropped", []), list):
-        plan_error("it needs a list `documents` (and `dropped`, if given, a list)")
-    if any(info["pages"] is None or "failed" in info["status"] for info in index.values()):
-        plan_error("a page or source failed in redact; run redact again first")
+            or not isinstance(plan.get("dropped", []), list) or not isinstance(plan.get("set_aside", []), list):
+        plan_error("it needs a list `documents` (and `dropped` and `set_aside`, if given, lists)")
+    for label, info in index.items():
+        if info["pages"] is None:
+            plan_error(f"the source {label} failed in redact ({info.get('reason') or 'no reason recorded'}) and has no "
+                       "pages to place or set aside; run redact again first")
+    aside = {}
+    for item in plan.get("set_aside", []):
+        label, number = _page_ref(item, "a set-aside page")
+        if label not in index or not 1 <= number <= index[label]["pages"]:
+            plan_error("a set-aside page does not exist")
+        ref = _named(label, number, index)
+        if index[label]["status"][number - 1] in HELD_BACK:
+            plan_error(f"{ref} is already held back by its status ({index[label]['status'][number - 1]}); "
+                       "assemble sets it aside itself, the plan must not list it")
+        if (label, number) in aside:
+            plan_error(f"{ref} is set aside twice")
+        if not isinstance(item.get("reason"), str) or not item["reason"].strip():
+            plan_error(f"{ref} is set aside without a `reason`")
+        aside[(label, number)] = item["reason"].strip()
     used, docs = set(), []
     for n, doc in enumerate(plan["documents"], 1):
         if not isinstance(doc, dict) or not isinstance(doc.get("pages"), list) or not doc["pages"] \
@@ -1401,10 +1533,16 @@ def check_plan(plan, index, entries):
             label, number = _page_ref(item, f"a page of document {n}")
             if label not in index or not 1 <= number <= index[label]["pages"]:
                 plan_error(f"document {n} uses a page that does not exist")
-            if index[label]["status"][number - 1] in HELD_BACK:
-                plan_error(f"document {n} uses a page that is set aside and cannot be placed")
+            ref, status = _named(label, number, index), index[label]["status"][number - 1]
+            if status in HELD_BACK:
+                plan_error(f"document {n} uses {ref}, which is held back by its status ({status}) and cannot be placed")
+            if status == "failed":
+                plan_error(f"document {n} uses {ref}, which failed in redact ({_failed_reason(index[label], number)}) "
+                           "and cannot be placed; set it aside or run redact again")
+            if (label, number) in aside:
+                plan_error(f"document {n} uses {ref}, which the plan also sets aside")
             if (label, number) in used and item.get("reuse") is not True:
-                plan_error(f"document {n} uses a page twice without `reuse: true`")
+                plan_error(f"document {n} uses {ref} twice without `reuse: true`")
             used.add((label, number))
             pages.append((label, number))
         raw_parts = [p for p in re.split(r"[\\/]", doc.get("folder", "")) if p]
@@ -1423,18 +1561,30 @@ def check_plan(plan, index, entries):
         key = _page_ref(item, "a dropped page")
         if key[0] not in index or not 1 <= key[1] <= index[key[0]]["pages"]:
             plan_error("a dropped page does not exist")
-        if index[key[0]]["status"][key[1] - 1] in HELD_BACK:
-            plan_error("a set-aside page is handled by assemble and cannot be dropped")
-        if key in dropped or key in used:
-            plan_error("a page is dropped twice or both placed and dropped")
+        ref, status = _named(*key, index), index[key[0]]["status"][key[1] - 1]
+        if status in HELD_BACK:
+            plan_error(f"{ref} is held back by its status ({status}); assemble sets it aside and it cannot be dropped")
+        if status == "failed":
+            plan_error(f"{ref} failed in redact ({_failed_reason(index[key[0]], key[1])}) and cannot be dropped: "
+                       "nobody has read it; set it aside or run redact again")
+        if key in aside:
+            plan_error(f"{ref} is both dropped and set aside")
+        if key in dropped:
+            plan_error(f"{ref} is dropped twice")
+        if key in used:
+            plan_error(f"{ref} is both placed and dropped")
         if not isinstance(item.get("reason"), str) or not item["reason"].strip():
-            plan_error("a dropped page needs a `reason`")
+            plan_error(f"{ref} is dropped without a `reason`")
         dropped[key] = item["reason"]
     for label, info in index.items():
         for number, status in enumerate(info["status"], 1):
-            if status not in HELD_BACK and (label, number) not in used and (label, number) not in dropped:
-                plan_error("a page of a source is neither placed nor dropped")
-    return docs, dropped
+            key = (label, number)
+            if status == "failed" and key not in aside:
+                plan_error(f"page {number} of {label} failed in redact ({_failed_reason(info, number)}); set it aside "
+                           "in the plan (`set_aside`) or run redact again")
+            if status not in HELD_BACK and key not in used and key not in dropped and key not in aside:
+                plan_error(f"page {number} of {label} is neither placed, dropped nor set aside")
+    return docs, dropped, aside
 
 
 def _b32_sha256(path):
@@ -1457,7 +1607,7 @@ def cmd_assemble(cfg, args):
     if any(_overlaps(out_dir, p) for p in (os.path.dirname(cfg["store"]), cfg["work_dir"], work["redact_out"])):
         raise UserError("refused: --out overlaps the store's folder, work_dir or the --out of the redact run")
     entries = load_entries(cfg)
-    docs, dropped = check_plan(_read_json(args.plan), index, entries)
+    docs, dropped, by_plan = check_plan(_read_json(args.plan), index, entries)
     for info in index.values():
         if not os.path.isfile(info["path"]) or file_hash(info["path"]) != info["hash"]:
             plan_error("a source file changed or vanished since redact; run redact again")
@@ -1469,10 +1619,23 @@ def cmd_assemble(cfg, args):
         if target in [t for t, _, _ in targets] or os.path.exists(target):
             plan_error("a destination is used twice or already exists")
         targets.append((target, [(index[l]["path"], n) for l, n in pages], raw))
-    aside = {label: [i for i, s in enumerate(info["status"], 1) if s in HELD_BACK] for label, info in index.items()}
-    aside = {label: nums for label, nums in aside.items() if nums}
+    # One file per source in the work directory's `set-aside` folder, named like the source: its pages in source
+    # order, those held back by status and those the plan sets aside together. The manifest says which page
+    # sits where and why.
+    why = {(label, i): f"held back: {s}" for label, info in index.items()
+           for i, s in enumerate(info["status"], 1) if s in HELD_BACK} | by_plan
+    aside = {}
+    for label, number in sorted(why):
+        aside.setdefault(label, []).append(number)
     set_aside = [(os.path.join(cfg["work_dir"], "set-aside", re.sub(r"[^\w.~-]+", "_", label) + ".pdf"),
                   [(index[label]["path"], n) for n in nums], None) for label, nums in aside.items()]
+    items = []
+    for (target, _, _), (label, nums) in zip(set_aside, aside.items()):
+        for position, number in enumerate(nums, 1):
+            item = {"source": label, "page": number, "file": "set-aside/" + os.path.basename(target),
+                    "position": position, "by": "plan" if (label, number) in by_plan else "status",
+                    "reason": why[(label, number)]}
+            items.append(item if not leak_check(cfg, entries, item)[0] else item | {"reason": "(withheld by filter)"})
     failed, manifest = 0, []
     for kind, jobs in (("document", targets), ("set-aside file", set_aside)):
         for number, (target, pages, raw) in enumerate(jobs, 1):
@@ -1496,10 +1659,11 @@ def cmd_assemble(cfg, args):
             print(f"{kind} {number}: {'ok' if ok else 'failed'} ({len(pages)} pages)")
     os.makedirs(out_dir, exist_ok=True)
     _write_json(os.path.join(out_dir, "manifest.json"),
-                {"documents": manifest, "set_aside": {"files": len(set_aside), "pages": sum(len(v) for v in aside.values())},
+                {"documents": manifest, "set_aside": {"files": len(set_aside), "pages": len(items),
+                                                      "by_plan": len(by_plan), "items": items},
                  "dropped": len(dropped)}, private=False)
     print(f"documents {len(targets)}, set-aside files {len(set_aside)} "
-          f"({sum(len(v) for v in aside.values())} pages), dropped pages {len(dropped)}, failed {failed}")
+          f"({len(items)} pages, {len(by_plan)} by the plan), dropped pages {len(dropped)}, failed {failed}")
     return EXIT_MODEL if failed else 0
 
 
