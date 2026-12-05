@@ -41,6 +41,37 @@ because a newcomer needs a channel the incumbents do not already own.
 **Between criteria 4 and 5, choose the revenue model** with `revenue-model.md`: who pays, for what and
 when. Criterion 5 then checks the numbers of the model chosen there.
 
+## When the idea is a service
+
+A service here is anything where the buyer pays for a finished result and people do part of the
+work, with or without a model doing the rest. The five criteria hold unchanged. Each of four gets one
+more question, settled like every other: by a `[V]` figure, never by the argument.
+
+| # | the extra question | settled by | does not count |
+| --- | --- | --- | --- |
+| 1 | **Does it outlast better models, and does it need anything physical?** A result the buyer can get from next year's model alone is a feature with an end date. | The step the buyer cannot do alone, and why, read on its primary page: a person who answers for the result, a licence, an access, data the buyer lacks. And whether delivery needs equipment or presence on site; if it does, the numbers in 5 are those of a trade. | "Ours will be better than the model." |
+| 2 | **What does the buyer pay for this work today?** The competition is whoever does it now: an agency, a freelancer, an employee. | Their public price per result or per hour, or the posted salary of the role (see "money already leaving" below). | Comparing only against software. |
+| 3 | **Is the work already handed to an outsider?** Replacing a vendor asks the buyer to change nothing. Taking over work done in-house asks for trust first, and that is a gap to show, not to assume. | Named vendors already selling this job to this buyer group, from the table under 2; or their absence, recorded as a finding. | "They would love to outsource it." |
+| 5 | **What does one delivery cost, in three lines: the model, the hosting, the human time?** | Each line with its figure and source. Human time in minutes per delivery, measured on real deliveries once there are any and labelled an estimate until then. Break-even also as hours of human work a month, against the hours there are. | Human time left out because "it will be automated"; an average over deliveries nobody timed. |
+
+- **A pilot that loses money on each delivery proves demand, not the numbers.** It can settle 3 and
+  4. Criterion 5 stays *open* until a delivery earns money at the human time that was measured.
+- **Fix the number of pilots before the first one,** next to the count that validates ("Fix the
+  count before the money"): as many as can be delivered by hand at once. One more is declined.
+- **Time every delivery from the first pilot,** and count the deliveries that had to be redone.
+  "The human time will fall" is a bet until two measurements show it falling.
+- **The unit sold is the result:** a return, a claim, a report. `revenue-model.md` generates and
+  tests the candidates. Two are left out from the start: a price built from the seller's own cost
+  plus a margin, which falls with every hour saved, and the incumbent's price less a percentage,
+  which is the price war that note warns of.
+- **Check the doubled case.** Human time is the input most often underestimated, so the numbers
+  are run once more with twice the human time per delivery, and the result is recorded.
+
+The questions are adapted from a talk in Y Combinator's Startup School, *How to Build an AI-Native
+Services Company* (Charlie Warren, 2026). The talk is craft, not research: it proves nothing about a
+market, and the margins it names for service firms are the speaker's figures, not thresholds of
+this filter.
+
 ## Rules of evidence
 
 - **Tag every figure:** `[V]` read on a primary page in this session, `[U]` a snippet, a third
