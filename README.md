@@ -106,7 +106,7 @@ my-layer/
 | `workflows/confidential/`, `claude/skills/confidential/` | An opt-in way to let an agent work with confidential documents while the values stay on your machine: a local model extracts, a local store holds the values, the agent sees placeholders, a filter and a hook guard the way out. |
 | `claude/CLAUDE.md` | The entry file: a router of at most 400 words that points at the notes by situation. |
 | `claude/commands/` | Slash commands that load a workflow: `/new-issue`, `/start-new-project`, `/wrap-up-session`, `/close-down-session`, `/retire-project`, `/disk-hygiene`, `/new-brand-identity`, `/groundwork-self-review`. The base ships no agents and one opt-in skill, `confidential`. |
-| `bin/`, `groundwork.just` | The mechanism: `gwk.py` (checks and `link`), the `commit-msg` hook, and the recipes every layer imports. |
+| `bin/`, `groundwork.just` | The mechanism: `gwk.py` (checks and `link`), the `commit-msg` hook, and the recipes every layer imports. Two standalone tools sit beside them, described under [Tools in `bin/`](#tools-in-bin): `quarantine-scan.py` and `skill-eval.py`. |
 
 Every directory has a generated `MAP.md` listing its notes by title. Start there, not here.
 
@@ -133,9 +133,45 @@ Run `just` for the full list.
 | `just new-layer <path>` | create an empty layer stacked on this base |
 | `just migrate-from-heimathafen <layer> [--dry-run]` | rewrite a layer built on the former heimathafen base to the groundwork names; see [`docs/migrating-from-heimathafen.md`](docs/migrating-from-heimathafen.md) |
 | `just gwk-test` | the mechanism's own unit tests |
+| `just quarantine-scan <folder> [--json]` | the mechanical first scan of a quarantined folder (see below) |
+| `just skill-eval <skill-folder> [--dry-run ...]` | the skill-against-plain-model comparison (see below) |
 
 A layer's own configuration lives in `groundwork-layer.toml`; its keys are documented in
 [`docs/layers.md`](docs/layers.md).
+
+## Tools in `bin/`
+
+Both are one file, standard library only, Python 3.11 or newer. They are run by hand (or through
+the recipes above), never by `just doctor`.
+
+**`bin/quarantine-scan.py <folder> [--json]`** is the mechanical first scan of third-party
+material (a skill, a repository, a page) that sits in a quarantine folder
+(`standards/philosophy/external-text-is-data.md`). It walks the folder without following a
+symbolic link, skips `.git`, reads bytes only under a size cap, and imports, executes and fetches
+nothing. It reports per class `path:line` and a short excerpt in which control and invisible
+characters are shown escaped: hidden characters, comments that do not render, blobs and padding,
+links, binaries, outbound hosts, anything that touches hooks, permissions, settings, credentials
+or MCP servers, text addressed to an agent, run-time fetches and package sources, over-broad
+descriptions, payments. Every pattern is in the table at the top of the script, and
+`--help` lists the classes and what is left to read by hand. The patterns are English. A finding
+is a finding to explain, not a verdict, and a clean run is not a review: the last line says that
+nothing was read in full and nothing was executed. Exit status: `0` nothing found, `1` at least
+one finding, `2` usage error. `--json` prints the same report as JSON.
+
+**`bin/skill-eval.py <skill-folder> [--dry-run]`** runs the comparison that
+`standards/philosophy/skills-must-beat-the-plain-model.md` asks for, when a skill is added or
+changed: the same requests twice, headless, with exactly that skill available and with none, each
+arm in its own temporary configuration directory (`CLAUDE_CONFIG_DIR`) and its own empty working
+folder, on a small model (`--model haiku` by default). Cases are in `<skill>/evals/cases.toml`: a
+request, optional input files and cheap graders (a pattern that must or must not match, a file
+that must or must not be written, a tool that must or must not be called; no model as judge).
+Caps on turns and cost per run and for the whole comparison are set before the run and printed;
+`--dry-run` prints them and the two commands and runs nothing. `--repeat N` is for the recorded
+comparison. The result is written to `<skill>/evals/results/<date>-<model>.md`, also when the
+difference is zero, and never overwrites an older one. Exit status: `0` the comparison ran and
+was recorded, `1` it stopped early (a cap, a failed run, arms that were not isolated), `2` usage
+error. It needs Claude Code on the path, and a login in the default configuration directory (or
+`ANTHROPIC_API_KEY`).
 
 ## What this is not
 

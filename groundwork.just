@@ -341,6 +341,14 @@ migrate-from-heimathafen layer *flags:
 gwk-test:
     python3 -m unittest discover -s {{quote(groundwork_base)}}/tests -v
 
+# Mechanical first scan of a quarantined folder: a finding is one to explain, not a verdict. Exits 1 when there is one.
+quarantine-scan folder *flags:
+    @python3 {{quote(groundwork_base)}}/bin/quarantine-scan.py {{quote(folder)}} {{flags}}
+
+# Compare a skill with the plain model on its evals/cases.toml, on a small model; --dry-run first.
+skill-eval skill *flags:
+    @python3 {{quote(groundwork_base)}}/bin/skill-eval.py {{quote(skill)}} {{flags}}
+
 # Assemble ~/.claude from the layer stack: the groundwork/ handles, ROOTS, INDEX.md, the entry-file
 # symlink, and the merged commands/skills/agents. Idempotent — re-run after any layer moves.
 link:
