@@ -67,6 +67,9 @@ DEFAULT_MAX_COST_TOTAL = 1.00    # US dollars for the whole comparison
 DEFAULT_TIMEOUT = 300            # seconds per run
 ARMS = ("with", "without")
 CAP_SUBTYPES = ("error_max_turns", "error_max_budget_usd")
+#: Set in both arms, from the documented environment variables: no CLAUDE.md file (the working
+#: folder sits under other folders that may hold one) and no auto memory is loaded.
+ARM_ENV = {"CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
 GRADER_KINDS = {
     "matches": ("pattern",), "not_matches": ("pattern",),
     "file_written": ("path",), "file_not_written": ("path",),
@@ -229,10 +232,10 @@ def build_plan(skill_dir: str, cases: list[Case], *, model: str, repeat: int, ma
         "commands": {arm: build_command(claude, "<request of each case>", model, max_turns, max_cost_run)
                      for arm in ARMS},
         "environment": {
-            "with": {"CLAUDE_CONFIG_DIR": "<temporary>/with/config  (holds only skills/<skill>/)"},
-            "without": {"CLAUDE_CONFIG_DIR": "<temporary>/without/config  (empty)"},
+            "with": {"CLAUDE_CONFIG_DIR": "<temporary>/with/config  (holds only skills/<skill>/)", **ARM_ENV},
+            "without": {"CLAUDE_CONFIG_DIR": "<temporary>/without/config  (empty)", **ARM_ENV},
         },
-        "working_folder": "<temporary>/<arm>/work-<n>  (empty, plus the case's input files)",
+        "working_folder": "<temporary>/<arm>/work-<n>  (its own git repository: empty, plus the case's input files)",
         "warnings": case_warnings(cases),
     }
 
@@ -415,6 +418,7 @@ def run_comparison(skill_dir: str, cases: list[Case], *, runner=subprocess_runne
     root = tempfile.mkdtemp(prefix="skill-eval-", dir=work_root)
     runs: list[dict] = []
     spent, stopped, notes = 0.0, "", []
+    seen_skills: dict[str, set] = {}
     versions = runner([claude, "--version"], root, dict(os.environ), 30)
     try:
         configs = {arm: prepare_arm(arm, skill_dir, root, credentials) for arm in ARMS}
@@ -430,6 +434,8 @@ def run_comparison(skill_dir: str, cases: list[Case], *, runner=subprocess_runne
                     cap = min(max_cost_run, remaining)
                     work = os.path.join(root, arm, f"work-{case.id}-{rep}")
                     os.makedirs(work)
+                    # its own repository root, so no skills or settings are looked up in the folders above
+                    subprocess.run(["git", "init", "-q", work], capture_output=True, check=False)
                     for rel in case.files:
                         dest = os.path.join(work, rel)
                         os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -437,6 +443,7 @@ def run_comparison(skill_dir: str, cases: list[Case], *, runner=subprocess_runne
                     before = snapshot(work)
                     argv = build_command(claude, case.request, model, max_turns, cap)
                     env = dict(os.environ)
+                    env.update(ARM_ENV)
                     env["CLAUDE_CONFIG_DIR"] = configs[arm]
                     log(f"run {len(runs) + 1}: case {case.id} repeat {rep} arm {arm} (cost cap ${cap:.2f})")
                     out = runner(argv, work, env, timeout)
@@ -459,6 +466,14 @@ def run_comparison(skill_dir: str, cases: list[Case], *, runner=subprocess_runne
                             error = f"the plain arm lists the skill {name!r}; arms are not isolated"
                     if not error and rec.cost is None:
                         error = "the run did not report its cost, so the cost cap cannot be enforced"
+                    if not error and rec.skills is not None:
+                        seen_skills.setdefault(arm, set(rec.skills))
+                        if len(seen_skills) == 2:
+                            extra = seen_skills["with"] - seen_skills["without"] - {name}
+                            lost = seen_skills["without"] - seen_skills["with"]
+                            if extra or lost:
+                                error = (f"the arms differ by more than the skill {name!r}: "
+                                         f"extra in the skill arm {sorted(extra)}, missing {sorted(lost)}")
                     if not error and not capped and rec.turns is not None and rec.turns > max_turns:
                         error = f"{rec.turns} turns exceed the cap of {max_turns}"
                     spent += rec.cost or 0.0
@@ -489,6 +504,7 @@ def run_comparison(skill_dir: str, cases: list[Case], *, runner=subprocess_runne
         "max_cost_total": max_cost_total, "spent": round(spent, 4), "stopped": stopped,
         "cases": [c.id for c in cases], "promises": {c.id: c.promise for c in cases},
         "runs": runs, "notes": notes,
+        "plain_arm_skills": sorted(seen_skills.get("without", [])) if "without" in seen_skills else None,
         "skills_unverified": any(r["skills"] is None for r in runs),
     }
 
@@ -537,8 +553,12 @@ def render_result(data: dict, today: str) -> str:
         f"spent ${data['spent']:.4f}",
         "- arms: `with` has exactly this skill in an empty temporary configuration directory; `without` has an "
         "empty one; same request, tools and input files",
+        "- both arms also set " + ", ".join(f"`{k}=1`" for k in ARM_ENV) + " and run in an empty folder that is its own git repository",
         "- graders: pattern, file and tool checks only; no model as judge", "",
     ]
+    if data.get("plain_arm_skills") is not None:
+        lines += ["- skills the plain arm still saw (built in; the same in both arms apart from this skill): "
+                  + (", ".join(f"`{x}`" for x in data["plain_arm_skills"]) or "none"), ""]
     if data["stopped"]:
         lines += [f"**Stopped early: {data['stopped']}.** Cases or repeats after that point were not run.", ""]
     if data.get("skills_unverified"):

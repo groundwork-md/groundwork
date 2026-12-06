@@ -267,6 +267,7 @@ class Plan(Base):
         self.assertEqual(plan["worst_case_cost"], 0.4)
         self.assertEqual(set(plan["commands"]), {"with", "without"})
         self.assertNotEqual(plan["environment"]["with"], plan["environment"]["without"])
+        self.assertEqual(plan["environment"]["with"]["CLAUDE_CODE_DISABLE_CLAUDE_MDS"], "1")
 
     def test_the_printed_plan_names_the_caps_the_arms_and_a_total_below_the_worst_case(self):
         text = se.format_plan(self.plan())
@@ -386,6 +387,35 @@ class Comparison(Base):
         self.assertEqual(len(data["runs"]), 2)  # with arm fine, plain arm rejected, nothing after
         self.assertIn("plain arm lists the skill", data["runs"][1]["error"])
         self.assertIn("not isolated", data["stopped"])
+
+    def test_an_arm_that_differs_by_more_than_the_skill_stops_everything(self):
+        def runner(argv, cwd, env, timeout):
+            done = Fake()(argv, cwd, env, timeout)
+            if argv[1:] != ["--version"] and os.path.isdir(os.path.join(env["CLAUDE_CONFIG_DIR"], "skills", "toy")):
+                return se.Output(0, stream("pineapple", skills=["toy", "operators-own-skill"]))
+            return done
+        data = self.compare(runner)
+        self.assertIn("more than the skill 'toy'", data["runs"][1]["error"])
+        self.assertIn("operators-own-skill", data["runs"][1]["error"])
+
+    def test_the_plain_arms_skills_are_recorded_in_the_result(self):
+        text = se.render_result(self.compare(Fake(skills=None, tools=[])), "2026-01-02")
+        self.assertNotIn("skills the plain arm still saw", text)
+        data = self.compare(Fake())
+        self.assertEqual(data["plain_arm_skills"], [])
+        self.assertIn("skills the plain arm still saw (built in; the same in both arms apart from this skill): none",
+                      se.render_result(data, "2026-01-02"))
+
+    def test_both_arms_run_in_their_own_repository_without_memory_files(self):
+        seen = []
+
+        def runner(argv, cwd, env, timeout):
+            if argv[1:] != ["--version"]:
+                seen.append((os.path.isdir(os.path.join(cwd, ".git")), env.get("CLAUDE_CODE_DISABLE_CLAUDE_MDS"),
+                             env.get("CLAUDE_CODE_DISABLE_AUTO_MEMORY")))
+            return Fake()(argv, cwd, env, timeout)
+        self.compare(runner)
+        self.assertEqual(seen, [(True, "1", "1")] * 4)
 
     def test_a_skill_missing_from_the_skill_arm_is_rejected(self):
         data = self.compare(Fake(skills=[]))
