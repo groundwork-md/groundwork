@@ -98,9 +98,19 @@ One board per decision, in this order; each step uses the earlier choices.
    every text/background pair and record which colours are fill-only (a saturated accent often
    fails as text on the light ground). Note what the dark theme needs (usually its own muted
    grey).
-2. **Logo.** Many marks in the chosen palette, then refinements of the shortlisted few (mark-only,
-   variations, grids). Decide colour use: one colour per use is the robust default. Run a
-   trademark self-search on the chosen mark and record the result and the filing plan.
+2. **Logo.** Start with a five-line brief, shown with the first board: the name, what the product
+   does, who it is for, three to five adjectives the mark should carry, and three competitors.
+   Beside it a word map (the words around the name and the offer that a mark could draw from) and
+   the clichés of the category, so they are seen and not drawn by accident. Then many marks in the
+   chosen palette, then refinements of the shortlisted few (mark-only, variations, grids). Every
+   shortlisted mark goes on one **test sheet** before the choice: at 16, 32 and 64 px (or the
+   sizes the brand will really use), in one colour, reversed on a dark ground (a light mark on dark
+   looks heavier: check the weight), blurred as a squint test, mirrored and turned by 180°, and
+   among eight to twelve competitors' logos at equal height, in colour and in grey. The
+   competitors' logos are taken from their own sites for this private board and are never kept as
+   a library. Write one sentence per mark on what it reads as, and what blends into the shelf.
+   Decide colour use: one colour per use is the robust default. Run a trademark self-search on the
+   chosen mark and record the result and the filing plan.
 3. **Typography.** Only fonts with clean commercial terms: check the licence file itself (e.g.
    SIL OFL 1.1 **without** a Reserved Font Name, verified in the font's source repo), since an RFN
    or a custom licence restricts subsetting and logo use. Check the glyphs every language needs.
