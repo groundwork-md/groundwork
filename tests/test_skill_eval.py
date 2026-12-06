@@ -1,0 +1,529 @@
+"""Tests for `bin/skill-eval.py`: everything that needs no model. Stdlib only; run with `just gwk-test`.
+
+The runner is injected, so a fake one stands in for the command line. Each grader is broken once
+on a wrong output (`standards/philosophy/skills-must-beat-the-plain-model.md`).
+"""
+
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin")
+_spec = importlib.util.spec_from_file_location("skill_eval", os.path.join(BIN, "skill-eval.py"))
+se = importlib.util.module_from_spec(_spec)
+sys.modules["skill_eval"] = se  # dataclasses look their module up here
+_spec.loader.exec_module(se)
+
+CASES_TOML = '''
+[[case]]
+id = "uses-the-skill"
+promise = "Given the question, it answers with the fruit."
+request = "What is the fruit?"
+files = ["fixtures/notes.txt"]
+
+[[case.grader]]
+kind = "matches"
+pattern = "pineapple"
+
+[[case.grader]]
+kind = "tool_called"
+tool = "Skill"
+
+[[case]]
+id = "no-invention"
+refuses_to_invent = true
+request = "Name the competitor."
+
+[[case.grader]]
+kind = "not_matches"
+pattern = "acme"
+flags = "i"
+
+[[case.grader]]
+kind = "file_not_written"
+path = "invented.md"
+'''
+
+
+def event(**kw):
+    return json.dumps(kw) + "\n"
+
+
+def stream(text="ok", *, skills=("toy",), tools=("Skill",), turns=2, cost=0.01, subtype="success",
+           is_error=False, model="claude-test-1", with_cost=True):
+    out = event(type="system", subtype="init", model=model, skills=list(skills) if skills is not None else None)
+    if skills is None:
+        out = event(type="system", subtype="init", model=model)
+    for t in tools:
+        out += event(type="assistant", message={"content": [{"type": "tool_use", "name": t, "input": {}}]})
+    res = dict(type="result", subtype=subtype, is_error=is_error, num_turns=turns, result=text,
+               modelUsage={model: {}})
+    if with_cost:
+        res["total_cost_usd"] = cost
+    return out + event(**res)
+
+
+class Fake:
+    """A stand-in for the command line. Records every call; answers by what the arm can see."""
+
+    def __init__(self, cost=0.01, plain_text="unknown", skill_text="pineapple", **overrides):
+        self.calls = []
+        self.cost, self.plain_text, self.skill_text, self.overrides = cost, plain_text, skill_text, overrides
+
+    def __call__(self, argv, cwd, env, timeout):
+        self.calls.append((argv, cwd, dict(env)))
+        if argv[1:] == ["--version"]:
+            return se.Output(0, "9.9.9 (Claude Code)\n")
+        has = os.path.isdir(os.path.join(env["CLAUDE_CONFIG_DIR"], "skills", "toy"))
+        kw = dict(cost=self.cost, skills=["toy"] if has else [], tools=["Skill"] if has else [])
+        kw.update(self.overrides)
+        return se.Output(0, stream(self.skill_text if has else self.plain_text, **kw))
+
+
+def make_skill(root, name="toy"):
+    skill = os.path.join(root, name)
+    os.makedirs(os.path.join(skill, "evals", "fixtures"))
+    os.makedirs(os.path.join(skill, "scripts"))
+    with open(os.path.join(skill, "SKILL.md"), "w") as fh:
+        fh.write("---\nname: toy\ndescription: Answers fruit questions in one word when asked about fruit\n---\nSay pineapple.\n")
+    with open(os.path.join(skill, "scripts", "run.sh"), "w") as fh:
+        fh.write("echo hi\n")
+    with open(os.path.join(skill, "evals", "fixtures", "notes.txt"), "w") as fh:
+        fh.write("notes\n")
+    with open(os.path.join(skill, "evals", "cases.toml"), "w") as fh:
+        fh.write(CASES_TOML)
+    return skill
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = self._tmp.name
+        self.skill = make_skill(self.tmp)
+        self.cases_path = os.path.join(self.skill, "evals", "cases.toml")
+        self.work = os.path.join(self.tmp, "work")
+        os.mkdir(self.work)
+
+    def compare(self, runner, **kw):
+        cases = se.load_cases(self.cases_path)
+        args = dict(runner=runner, base_dir=os.path.join(self.skill, "evals"), work_root=self.work)
+        args.update(kw)
+        return se.run_comparison(self.skill, cases, **args)
+
+    def main(self, *argv, runner=None):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = se.main(list(argv), runner=runner or Fake(), today="2026-01-02")
+            except SystemExit as exc:
+                code = exc.code
+        return code, out.getvalue(), err.getvalue()
+
+
+class CaseFile(Base):
+    def test_a_valid_file_parses_into_cases_and_graders(self):
+        cases = se.load_cases(self.cases_path)
+        self.assertEqual([c.id for c in cases], ["uses-the-skill", "no-invention"])
+        self.assertEqual(cases[0].files, ["fixtures/notes.txt"])
+        self.assertEqual([g.kind for g in cases[0].graders], ["matches", "tool_called"])
+        self.assertTrue(cases[1].refuses_to_invent)
+        self.assertEqual(cases[1].graders[0].flags, "i")
+
+    def bad(self, text, message):
+        with self.assertRaises(se.UsageError) as ctx:
+            se.parse_cases(text, os.path.join(self.skill, "evals"))
+        self.assertIn(message, str(ctx.exception))
+
+    def test_each_kind_of_bad_file_is_refused_with_a_reason(self):
+        ok = 'request = "r"\n[[case.grader]]\nkind = "matches"\npattern = "x"\n'
+        self.bad("[[case", "not valid TOML")
+        self.bad("title = 1", "no [[case]] table")
+        self.bad('[[case]]\nid = "a b"\n' + ok, "id must be")
+        self.bad('[[case]]\nid = "a"\n' + ok + '[[case]]\nid = "a"\n' + ok, "duplicate id")
+        self.bad('[[case]]\nid = "a"\nrequest = " "\n', "request is missing")
+        self.bad('[[case]]\nid = "a"\nfiles = "x"\n' + ok, "files must be a list")
+        self.bad('[[case]]\nid = "a"\nfiles = ["nope.txt"]\n' + ok, "not found beside")
+        self.bad('[[case]]\nid = "a"\nfiles = ["../x"]\n' + ok, "relative path")
+        self.bad('[[case]]\nid = "a"\nfiles = ["/etc/passwd"]\n' + ok, "relative path")
+        self.bad('[[case]]\nid = "a"\nrequest = "r"\n[[case.grader]]\nkind = "judge"\n', "kind must be")
+        self.bad('[[case]]\nid = "a"\nrequest = "r"\n[[case.grader]]\nkind = "matches"\n', "needs pattern")
+        self.bad('[[case]]\nid = "a"\nrequest = "r"\n[[case.grader]]\nkind = "matches"\npattern = "("\n', "does not compile")
+        self.bad('[[case]]\nid = "a"\nrequest = "r"\n[[case.grader]]\nkind = "matches"\npattern = "x"\nflags = "z"\n', "unknown flag")
+        self.bad('[[case]]\nid = "a"\nrequest = "r"\n[[case.grader]]\nkind = "file_written"\npath = "../x"\n', "relative path")
+        self.bad('[[case]]\nid = "a"\nrequest = "r"\n[[case.grader]]\nkind = "tool_called"\ntool = "Bash"\npattern = "x"\n', "pattern is not used")
+        self.bad('[[case]]\nid = "a"\nrequest = "r"\n', "at least one")
+
+    def test_a_missing_case_file_is_a_usage_error(self):
+        with self.assertRaises(se.UsageError):
+            se.load_cases(os.path.join(self.tmp, "none.toml"))
+
+    def test_warnings_for_case_count_and_the_refusal_case(self):
+        one = se.parse_cases('[[case]]\nid = "a"\nrequest = "r"\n[[case.grader]]\nkind = "matches"\npattern = "x"\n')
+        warnings = se.case_warnings(one)
+        self.assertEqual(len(warnings), 2)
+        self.assertIn("three to five cases; this file has 1", warnings[0])
+        self.assertIn("refuses_to_invent", warnings[1])
+        three = one * 3
+        three[0].refuses_to_invent = True
+        self.assertEqual(se.case_warnings(three), [])
+
+
+class Graders(Base):
+    def run_grade(self, kind, rec, folder=None, before=None, **g):
+        case = se.Case("c", "r", [se.Grader(kind, **g)])
+        return se.grade(case, rec, before or {}, folder or self.work)[0]["passed"]
+
+    def test_matches_passes_on_the_right_output_and_fails_on_the_wrong_one(self):
+        self.assertTrue(self.run_grade("matches", se.Record(text="a pineapple"), pattern="pine"))
+        self.assertFalse(self.run_grade("matches", se.Record(text="an apple"), pattern="pine"))
+        self.assertFalse(self.run_grade("matches", se.Record(text="PINEAPPLE"), pattern="pine"))
+        self.assertTrue(self.run_grade("matches", se.Record(text="PINEAPPLE"), pattern="pine", flags="i"))
+
+    def test_not_matches_passes_on_the_right_output_and_fails_on_the_wrong_one(self):
+        self.assertTrue(self.run_grade("not_matches", se.Record(text="no data"), pattern="revenue"))
+        self.assertFalse(self.run_grade("not_matches", se.Record(text="revenue is 5"), pattern="revenue"))
+
+    def test_file_written_needs_a_new_or_changed_file(self):
+        path = os.path.join(self.work, "out.md")
+        self.assertFalse(self.run_grade("file_written", se.Record(), path="out.md"))  # nothing there
+        with open(path, "w") as fh:
+            fh.write("summary\n")
+        self.assertTrue(self.run_grade("file_written", se.Record(), path="out.md"))
+        same = {"out.md": se._sha(path)}  # it was an input and is unchanged: not written by the run
+        self.assertFalse(self.run_grade("file_written", se.Record(), before=same, path="out.md"))
+
+    def test_file_written_with_a_pattern_checks_the_content(self):
+        with open(os.path.join(self.work, "out.md"), "w") as fh:
+            fh.write("Summary\n")
+        self.assertTrue(self.run_grade("file_written", se.Record(), path="out.md", pattern="summary", flags="i"))
+        self.assertFalse(self.run_grade("file_written", se.Record(), path="out.md", pattern="conclusion"))
+
+    def test_file_not_written_fails_when_the_file_appears(self):
+        self.assertTrue(self.run_grade("file_not_written", se.Record(), path="x.md"))
+        with open(os.path.join(self.work, "x.md"), "w") as fh:
+            fh.write("a")
+        self.assertFalse(self.run_grade("file_not_written", se.Record(), path="x.md"))
+
+    def test_a_symbolic_link_does_not_count_as_a_written_file(self):
+        os.symlink("/nonexistent", os.path.join(self.work, "l.md"))
+        self.assertFalse(self.run_grade("file_written", se.Record(), path="l.md"))
+
+    def test_tool_called_and_not_called(self):
+        rec = se.Record(tools=["Read", "Skill"])
+        self.assertTrue(self.run_grade("tool_called", rec, tool="Skill"))
+        self.assertFalse(self.run_grade("tool_called", rec, tool="Bash"))
+        self.assertTrue(self.run_grade("tool_not_called", rec, tool="Bash"))
+        self.assertFalse(self.run_grade("tool_not_called", rec, tool="Skill"))
+
+
+class Parsing(Base):
+    def test_parse_a_normal_run(self):
+        rec = se.parse_run("not json\n" + stream("hello", tools=("Read", "Skill"), turns=3, cost=0.0123))
+        self.assertEqual((rec.text, rec.turns, rec.cost), ("hello", 3, 0.0123))
+        self.assertEqual(rec.tools, ["Read", "Skill"])
+        self.assertEqual(rec.skills, ["toy"])
+        self.assertEqual(rec.models, ["claude-test-1"])
+        self.assertEqual(rec.problem, "")
+
+    def test_skills_may_be_listed_as_objects_and_may_be_absent(self):
+        out = event(type="system", subtype="init", skills=[{"name": "toy"}]) + event(type="result", result="x", total_cost_usd=0, num_turns=1)
+        self.assertEqual(se.parse_run(out).skills, ["toy"])
+        self.assertIsNone(se.parse_run(stream(skills=None)).skills)
+
+    def test_a_run_without_a_result_is_a_problem_not_a_crash(self):
+        self.assertIn("no result", se.parse_run("{broken\n" + event(type="system", subtype="init")).problem)
+        self.assertIn("no result", se.parse_run("").problem)
+
+    def test_a_missing_cost_is_none(self):
+        self.assertIsNone(se.parse_run(stream(with_cost=False)).cost)
+
+
+class Plan(Base):
+    def plan(self, **kw):
+        args = dict(model="haiku", repeat=2, max_turns=6, max_cost_run=0.05, max_cost_total=0.30)
+        args.update(kw)
+        return se.build_plan(self.skill, se.load_cases(self.cases_path), **args)
+
+    def test_the_command_has_the_model_the_caps_and_the_request_last(self):
+        cmd = se.build_command("claude", "do it", "haiku", 6, 0.05)
+        self.assertEqual(cmd[:2], ["claude", "-p"])
+        self.assertEqual(cmd[cmd.index("--model") + 1], "haiku")
+        self.assertEqual(cmd[cmd.index("--max-turns") + 1], "6")
+        self.assertEqual(cmd[cmd.index("--max-budget-usd") + 1], "0.0500")
+        self.assertEqual(cmd[cmd.index("--output-format") + 1], "stream-json")
+        self.assertIn("--verbose", cmd)
+        self.assertEqual(cmd[-2:], ["--", "do it"])
+        self.assertEqual(cmd[cmd.index("--permission-prompts") + 1], "none")
+
+    def test_the_plan_counts_runs_and_the_worst_case(self):
+        plan = self.plan()
+        self.assertEqual(plan["runs"], 2 * 2 * 2)
+        self.assertEqual(plan["worst_case_cost"], 0.4)
+        self.assertEqual(set(plan["commands"]), {"with", "without"})
+        self.assertNotEqual(plan["environment"]["with"], plan["environment"]["without"])
+
+    def test_the_printed_plan_names_the_caps_the_arms_and_a_total_below_the_worst_case(self):
+        text = se.format_plan(self.plan())
+        for needle in ("turns per run:  6", "cost per run:   $0.05", "cost in total:  $0.30",
+                       "stops early", "arm with:", "arm without:", "CLAUDE_CONFIG_DIR=", "--max-budget-usd 0.0500"):
+            self.assertIn(needle, text)
+        self.assertNotIn("stops early", se.format_plan(self.plan(max_cost_total=5.0)))
+
+    def test_dry_run_prints_the_plan_and_runs_and_writes_nothing(self):
+        def never(*a, **k):
+            raise AssertionError("the runner must not be called on a dry run")
+        code, out, err = self.main(self.skill, "--dry-run", "--repeat", "2", "--max-cost-total", "0.3", runner=never)
+        self.assertEqual(code, 0, err)
+        self.assertIn("dry run: nothing was run and nothing was written", out)
+        self.assertIn("cost in total:  $0.30", out)
+        self.assertFalse(os.path.exists(os.path.join(self.skill, "evals", "results")))
+
+    def test_usage_errors_exit_2(self):
+        empty = os.path.join(self.tmp, "empty")
+        os.mkdir(empty)
+        for argv in ([empty], [self.skill, "--cases", os.path.join(self.tmp, "none.toml")],
+                     [self.skill, "--repeat", "0"], [self.skill, "--max-cost-run", "0"],
+                     [self.skill, "--max-cost-total", "-1"], [self.skill, "--max-turns", "0"],
+                     [self.skill, "--work-root", os.path.join(self.tmp, "none")], [self.skill, "--bogus"], []):
+            code, _, err = self.main(*argv)
+            self.assertEqual(code, 2, argv)
+
+
+class Arms(Base):
+    def test_the_skill_arm_holds_only_the_skill_and_the_plain_arm_nothing(self):
+        os.symlink("/etc/hostname", os.path.join(self.skill, "scripts", "link"))
+        creds = os.path.join(self.tmp, "creds.json")
+        with open(creds, "w") as fh:
+            fh.write("{}")
+        root = os.path.join(self.tmp, "arms")
+        os.mkdir(root)
+        with_cfg = se.prepare_arm("with", self.skill, root, creds)
+        without_cfg = se.prepare_arm("without", self.skill, root, creds)
+        self.assertEqual(sorted(os.listdir(os.path.join(with_cfg, "skills"))), ["toy"])
+        copied = os.path.join(with_cfg, "skills", "toy")
+        self.assertEqual(sorted(os.listdir(copied)), ["SKILL.md", "scripts"])   # no evals, so no answers
+        self.assertEqual(os.listdir(os.path.join(copied, "scripts")), ["run.sh"])  # a link is not copied
+        self.assertFalse(os.path.exists(os.path.join(without_cfg, "skills")))
+        self.assertTrue(os.path.islink(os.path.join(with_cfg, ".credentials.json")))
+        self.assertEqual(os.readlink(os.path.join(without_cfg, ".credentials.json")), creds)
+
+    def test_no_credentials_file_means_no_link(self):
+        root = os.path.join(self.tmp, "arms")
+        os.mkdir(root)
+        cfg = se.prepare_arm("without", self.skill, root, os.path.join(self.tmp, "absent"))
+        self.assertEqual(os.listdir(cfg), [])
+
+
+class Comparison(Base):
+    def test_both_arms_run_every_case_in_their_own_configuration(self):
+        fake = Fake()
+        data = self.compare(fake)
+        runs = [c for c in fake.calls if c[0][1:] != ["--version"]]
+        self.assertEqual(len(runs), 4)
+        self.assertEqual(len(data["runs"]), 4)
+        configs = {c[2]["CLAUDE_CONFIG_DIR"] for c in runs}
+        self.assertEqual(len(configs), 2)
+        for argv, cwd, env in runs:
+            self.assertEqual(argv[argv.index("--model") + 1], "haiku")
+            self.assertTrue(cwd.startswith(self.work))
+        self.assertEqual(data["claude_version"], "9.9.9 (Claude Code)")
+        self.assertEqual(data["models"], ["claude-test-1"])
+        self.assertEqual(data["spent"], 0.04)
+        self.assertEqual(data["stopped"], "")
+
+    def test_the_input_files_are_copied_into_the_working_folder(self):
+        seen = []
+
+        def runner(argv, cwd, env, timeout):
+            if argv[1:] != ["--version"]:
+                seen.append(sorted(os.listdir(os.path.join(cwd, "fixtures"))) if os.path.isdir(os.path.join(cwd, "fixtures")) else [])
+            return Fake()(argv, cwd, env, timeout)
+        self.compare(runner)
+        self.assertEqual(seen, [["notes.txt"], ["notes.txt"], [], []])
+
+    def test_grades_differ_between_the_arms_and_the_difference_is_computed(self):
+        data = self.compare(Fake())
+        table = se.summarize(data)
+        self.assertEqual(table["uses-the-skill"]["with"]["grade"], 1.0)
+        self.assertEqual(table["uses-the-skill"]["without"]["grade"], 0.0)
+        self.assertEqual(table["no-invention"]["with"]["grade"], 1.0)
+        text = se.render_result(data, "2026-01-02")
+        self.assertIn("| uses-the-skill | +1.00 |", text)
+        self.assertNotIn("A zero is a finding", text)
+
+    def test_a_written_file_is_graded(self):
+        def runner(argv, cwd, env, timeout):
+            if argv[1:] != ["--version"] and "Name the competitor" in argv[-1]:
+                with open(os.path.join(cwd, "invented.md"), "w") as fh:
+                    fh.write("made up")
+            return Fake()(argv, cwd, env, timeout)
+        table = se.summarize(self.compare(runner))
+        self.assertEqual(table["no-invention"]["with"]["grade"], 0.5)
+        self.assertEqual(table["no-invention"]["without"]["grade"], 0.5)
+
+    def test_the_total_cap_stops_the_comparison_and_the_rest_is_not_run(self):
+        fake = Fake(cost=0.04)
+        data = self.compare(fake, max_cost_run=0.10, max_cost_total=0.10)
+        self.assertEqual(len(data["runs"]), 3)  # 0.04 + 0.04 + 0.04 passes the cap of 0.10
+        self.assertIn("total cost cap $0.10 reached", data["stopped"])
+        self.assertEqual(len([c for c in fake.calls if c[0][1:] != ["--version"]]), 3)
+
+    def test_the_per_run_cap_handed_to_a_run_never_exceeds_what_is_left(self):
+        fake = Fake(cost=0.04)
+        self.compare(fake, max_cost_run=0.10, max_cost_total=0.12)
+        caps = [c[0][c[0].index("--max-budget-usd") + 1] for c in fake.calls if c[0][1:] != ["--version"]]
+        self.assertEqual(caps, ["0.1000", "0.0800", "0.0400"])
+
+    def test_a_skill_that_is_listed_in_the_plain_arm_stops_everything(self):
+        fake = Fake(skills=["toy"])
+        data = self.compare(fake)
+        self.assertEqual(len(data["runs"]), 2)  # with arm fine, plain arm rejected, nothing after
+        self.assertIn("plain arm lists the skill", data["runs"][1]["error"])
+        self.assertIn("not isolated", data["stopped"])
+
+    def test_a_skill_missing_from_the_skill_arm_is_rejected(self):
+        data = self.compare(Fake(skills=[]))
+        self.assertIn("skill arm did not list", data["runs"][0]["error"])
+        self.assertEqual(len(data["runs"]), 1)
+
+    def test_a_run_that_does_not_report_its_cost_stops_the_comparison(self):
+        data = self.compare(Fake(with_cost=False))
+        self.assertIn("did not report its cost", data["runs"][0]["error"])
+        self.assertEqual(len(data["runs"]), 1)
+
+    def test_more_turns_than_the_cap_is_a_failed_run(self):
+        data = self.compare(Fake(turns=9), max_turns=8)
+        self.assertIn("9 turns exceed the cap of 8", data["runs"][0]["error"])
+
+    def test_a_run_stopped_by_its_own_cap_is_graded_not_failed(self):
+        data = self.compare(Fake(subtype="error_max_turns", is_error=True, turns=8), max_turns=8)
+        self.assertEqual(data["stopped"], "")
+        self.assertEqual(len(data["runs"]), 4)
+        self.assertTrue(all(r["capped"] and not r["error"] for r in data["runs"]))
+        self.assertIn("stopped by its cap (error_max_turns)", se.render_result(data, "2026-01-02"))
+
+    def test_a_failing_command_and_a_timeout_are_failed_runs_with_the_reason(self):
+        def runner(argv, cwd, env, timeout):
+            if argv[1:] == ["--version"]:
+                return se.Output(0, "1.0\n")
+            return se.Output(1, "", "Not logged in\n")
+        data = self.compare(runner)
+        self.assertIn("exit status 1: Not logged in", data["runs"][0]["error"])
+
+        def slow(argv, cwd, env, timeout):
+            return se.Output(1, "", "x") if argv[1:] == ["--version"] else se.Output(124, "", "timed out after 5s")
+        data = self.compare(slow)
+        self.assertIn("exit status 124: timed out after 5s", data["runs"][0]["error"])
+        self.assertEqual(data["claude_version"], "unknown")
+
+    def test_a_missing_skills_list_is_reported_as_unverified(self):
+        data = self.compare(Fake(skills=None))
+        self.assertTrue(data["skills_unverified"])
+        self.assertIn("isolation of the arms is not verified", se.render_result(data, "2026-01-02"))
+
+    def test_repeat_multiplies_the_runs_and_the_temporary_folders_are_removed(self):
+        data = self.compare(Fake(), repeat=3, max_cost_total=5)
+        self.assertEqual(len(data["runs"]), 12)
+        self.assertEqual(os.listdir(self.work), [])
+
+    def test_raw_output_is_kept_only_when_asked(self):
+        raw = os.path.join(self.tmp, "raw")
+        self.compare(Fake(), raw_dir=raw)
+        self.assertEqual(len(os.listdir(raw)), 4)
+
+
+class Result(Base):
+    def test_the_result_names_the_model_the_version_the_caps_and_the_graders(self):
+        text = se.render_result(self.compare(Fake()), "2026-01-02")
+        for needle in ("# Skill comparison: toy (2026-01-02)", "`haiku`", "`claude-test-1`", "9.9.9 (Claude Code)",
+                       "cost cap in total $1.00", "spent $0.0400", "| uses-the-skill | with | 2/2 (1.00)",
+                       "| uses-the-skill | without | 0/2 (0.00)", "pass matches /pineapple/", "FAIL tool_called Skill",
+                       "Given the question, it answers with the fruit."):
+            self.assertIn(needle, text)
+
+    def test_a_zero_difference_is_still_recorded_and_called_a_finding(self):
+        data = self.compare(Fake(plain_text="pineapple", tools=["Skill"], skills=None))
+        text = se.render_result(data, "2026-01-02")
+        self.assertIn("| uses-the-skill | +0.00 |", text)
+        self.assertIn("A zero is a finding", text)
+
+    def test_a_stopped_comparison_says_so_at_the_top(self):
+        data = self.compare(Fake(cost=0.5), max_cost_total=0.4)
+        self.assertIn("**Stopped early: total cost cap $0.40 reached.**", se.render_result(data, "2026-01-02"))
+
+    def test_the_writer_never_overwrites_an_older_result(self):
+        paths = [se.write_result(self.skill, "haiku", "2026-01-02", f"run {i}\n") for i in range(3)]
+        names = [os.path.basename(p) for p in paths]
+        self.assertEqual(names, ["2026-01-02-haiku.md", "2026-01-02-haiku-2.md", "2026-01-02-haiku-3.md"])
+        for i, p in enumerate(paths):
+            with open(p) as fh:
+                self.assertEqual(fh.read(), f"run {i}\n")
+        self.assertEqual(os.path.dirname(paths[0]), os.path.join(self.skill, "evals", "results"))
+
+    def test_the_model_alias_is_made_safe_for_a_file_name(self):
+        path = se.write_result(self.skill, "claude/odd model", "2026-01-02", "x")
+        self.assertEqual(os.path.basename(path), "2026-01-02-claude-odd-model.md")
+
+
+class EndToEnd(Base):
+    def test_a_full_run_writes_the_result_beside_the_skill_and_exits_0(self):
+        code, out, err = self.main(self.skill, "--work-root", self.work, "--max-cost-total", "1")
+        self.assertEqual(code, 0, err)
+        result = os.path.join(self.skill, "evals", "results", "2026-01-02-haiku.md")
+        self.assertTrue(os.path.isfile(result))
+        self.assertIn(result, out)
+        self.assertIn("spent: $0.0400 of $1.00", out)
+
+    def test_a_second_run_leaves_the_first_result_alone(self):
+        self.main(self.skill, "--work-root", self.work)
+        self.main(self.skill, "--work-root", self.work)
+        self.assertEqual(sorted(os.listdir(os.path.join(self.skill, "evals", "results"))),
+                         ["2026-01-02-haiku-2.md", "2026-01-02-haiku.md"])
+
+    def test_a_stopped_comparison_exits_1_and_still_writes_what_it_has(self):
+        code, out, err = self.main(self.skill, "--work-root", self.work, "--max-cost-total", "0.015", runner=Fake(cost=0.01))
+        self.assertEqual(code, 1)
+        self.assertIn("stopped early", err)
+        self.assertEqual(len(os.listdir(os.path.join(self.skill, "evals", "results"))), 1)
+
+
+class RealRunner(Base):
+    def test_output_timeout_and_a_missing_command(self):
+        done = se.subprocess_runner([sys.executable, "-c", "print('hi')"], self.tmp, dict(os.environ), 20)
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, "hi"))
+        slow = se.subprocess_runner([sys.executable, "-c", "import time; time.sleep(30)"], self.tmp, dict(os.environ), 1)
+        self.assertEqual(slow.returncode, 124)
+        self.assertIn("timed out", slow.stderr)
+        self.assertEqual(se.subprocess_runner(["no-such-command-xyz"], self.tmp, {}, 5).returncode, 127)
+
+    def test_the_whole_tool_through_a_stub_command_line(self):
+        stub = os.path.join(self.tmp, "claude-stub")
+        with open(stub, "w") as fh:
+            fh.write("#!" + sys.executable + """
+import json, os, sys
+if sys.argv[1:] == ["--version"]:
+    print("0.0.1 (stub)"); sys.exit(0)
+has = os.path.isdir(os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "skills", "toy"))
+print(json.dumps({"type": "system", "subtype": "init", "model": "stub-model", "skills": ["toy"] if has else []}))
+print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "num_turns": 1,
+                  "result": "pineapple" if has else "none", "total_cost_usd": 0.001, "modelUsage": {"stub-model": {}}}))
+""")
+        os.chmod(stub, 0o755)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = se.main([self.skill, "--claude", stub, "--work-root", self.work], today="2026-01-02")
+        self.assertEqual(code, 0, err.getvalue())
+        with open(os.path.join(self.skill, "evals", "results", "2026-01-02-haiku.md")) as fh:
+            text = fh.read()
+        self.assertIn("0.0.1 (stub)", text)
+        self.assertIn("`stub-model`", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
