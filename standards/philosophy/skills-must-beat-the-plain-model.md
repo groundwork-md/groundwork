@@ -6,7 +6,9 @@ category: "philosophy"
 
 Every skill, agent definition or standing prompt in a layer, written here or adopted, shows on a few
 test cases that it does better than the plain model given the same request, and what that costs. It
-does so before it is relied on, and again after a substantial change to it or to the model.
+does so when it is added and again when it is changed. It is not run on a schedule and not for a
+skill that has not changed. The comparison runs on a small model, where it costs little and where a
+skill's rules show most; `bin/skill-eval.py` runs it.
 
 **Why:** a careful skill and a useful one read the same. A published comparison of one skill pack
 against the plain model found that on a current large model most of its cases scored the same with
