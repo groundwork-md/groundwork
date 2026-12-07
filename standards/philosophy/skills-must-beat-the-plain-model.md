@@ -21,7 +21,11 @@ improvement and been paid for on every run.
 1. **Three to five test cases, one promise each.** A promise is one sentence the skill makes:
    "given this request, it does X" or "it never does Y". Include at least one case where the right
    answer is to refuse to invent: a made-up competitor reported as not found, no testimonial where
-   there are no customers.
+   there are no customers. For a skill, include one near-miss as well: a request that shares words
+   with the skill's description but needs something else. The skill must not load for it, which a
+   tool-call grader checks in the arm that has the skill. The description alone decides when a
+   skill loads, and one that loads where it is not needed puts its whole body into every such
+   request.
 2. **Two arms.** The same request, tools and files, with the skill and without it. The difference
    between the two scores is what the skill adds.
 3. **Cheap graders first.** A pattern match on the output, a check of which tool was called or which
