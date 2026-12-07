@@ -345,7 +345,7 @@ gwk-test:
 quarantine-scan folder *flags:
     @python3 {{quote(groundwork_base)}}/bin/quarantine-scan.py {{quote(folder)}} {{flags}}
 
-# Compare a skill with the plain model on its evals/cases.toml, on a small model; --dry-run first.
+# Compare a skill folder or an agent definition file with the plain model on its cases, on a small model; --dry-run first.
 skill-eval skill *flags:
     @python3 {{quote(groundwork_base)}}/bin/skill-eval.py {{quote(skill)}} {{flags}}
 

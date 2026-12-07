@@ -555,5 +555,262 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "nu
         self.assertIn("`stub-model`", text)
 
 
+# ------------------------------------------------------------------------------------ agent mode
+
+AGENT_MD = """---
+name: toyagent
+description: Answers fruit questions in one word when asked about fruit
+model: opus
+effort: high
+tools: Read, Grep
+---
+
+Read `notes/playbook.md` and `~/.claude/groundwork/INDEX.md`, then say pineapple. Run `forge test` once.
+Use `fixtures/notes.txt` if it exists. The file:line form and `-i` are not paths.
+"""
+
+
+def agent_stream(text="ok", *, agents=("toyagent",), **kw):
+    out = stream(text, **kw)
+    if agents is None:
+        return out
+    lines = out.splitlines()
+    first = json.loads(lines[0])
+    first["agents"] = list(agents)
+    return json.dumps(first) + "\n" + "\n".join(lines[1:]) + "\n"
+
+
+class AgentFake:
+    """A stand-in for the command line in agent mode: the arm that holds the definition lists the agent."""
+
+    def __init__(self, cost=0.01, plain_text="unknown", agent_text="pineapple", **overrides):
+        self.calls = []
+        self.cost, self.plain_text, self.agent_text, self.overrides = cost, plain_text, agent_text, overrides
+
+    def __call__(self, argv, cwd, env, timeout):
+        self.calls.append((argv, cwd, dict(env)))
+        if argv[1:] == ["--version"]:
+            return se.Output(0, "9.9.9 (Claude Code)\n")
+        has = os.path.isfile(os.path.join(env["CLAUDE_CONFIG_DIR"], "agents", "toyagent.md"))
+        kw = dict(cost=self.cost, skills=["builtin"], tools=[], agents=["general-purpose"] + (["toyagent"] if has else []))
+        kw.update(self.overrides)
+        return se.Output(0, agent_stream(self.agent_text if has else self.plain_text, **kw))
+
+
+class AgentBase(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = self._tmp.name
+        self.agent = os.path.join(self.tmp, "layer", "claude", "agents", "toyagent.md")
+        os.makedirs(os.path.dirname(self.agent))
+        with open(self.agent, "w") as fh:
+            fh.write(AGENT_MD)
+        self.evals = os.path.join(self.tmp, "layer", "evals", "agents", "toyagent")
+        os.makedirs(os.path.join(self.evals, "fixtures"))
+        with open(os.path.join(self.evals, "fixtures", "notes.txt"), "w") as fh:
+            fh.write("notes\n")
+        self.cases_path = os.path.join(self.evals, "cases.toml")
+        with open(self.cases_path, "w") as fh:
+            fh.write(CASES_TOML)
+        self.work = os.path.join(self.tmp, "work")
+        os.mkdir(self.work)
+
+    def compare(self, runner, **kw):
+        args = dict(runner=runner, base_dir=self.evals, work_root=self.work, kind="agent", name="toyagent")
+        args.update(kw)
+        return se.run_comparison(self.agent, se.load_cases(self.cases_path), **args)
+
+    def main(self, *argv, runner=None):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = se.main(list(argv), runner=runner or AgentFake(), today="2026-01-02")
+            except SystemExit as exc:
+                code = exc.code
+        return code, out.getvalue(), err.getvalue()
+
+
+class AgentDetection(AgentBase):
+    def test_a_folder_with_skill_md_is_a_skill_and_a_definition_file_is_an_agent(self):
+        skill = make_skill(self.tmp)
+        self.assertEqual(se.detect_subject(skill), ("skill", skill, "toy"))
+        self.assertEqual(se.detect_subject(self.agent), ("agent", self.agent, "toyagent"))
+
+    def test_anything_else_is_a_usage_error_with_a_reason(self):
+        empty = os.path.join(self.tmp, "empty")
+        os.mkdir(empty)
+        plain = os.path.join(self.tmp, "plain.md")
+        no_desc = os.path.join(self.tmp, "nodesc.md")
+        text = os.path.join(self.tmp, "x.txt")
+        for path, content in ((plain, "# no frontmatter\n"), (no_desc, "---\nname: a\n---\nbody\n"),
+                              (text, "---\nname: a\ndescription: b\n---\n")):
+            with open(path, "w") as fh:
+                fh.write(content)
+        for arg, message in ((empty, "no SKILL.md"), (plain, "needs `name` and `description`"),
+                             (no_desc, "needs `name` and `description`"), (text, "neither a skill folder"),
+                             (os.path.join(self.tmp, "missing.md"), "neither a skill folder")):
+            with self.assertRaises(se.UsageError) as ctx:
+                se.detect_subject(arg)
+            self.assertIn(message, str(ctx.exception))
+            code, _, err = self.main(arg)
+            self.assertEqual(code, 2)
+
+    def test_the_default_case_file_is_at_the_layer_root_and_needs_the_claude_agents_folder(self):
+        self.assertEqual(se.default_cases_path(self.agent, "toyagent"), self.cases_path)
+        with self.assertRaises(se.UsageError):
+            se.default_cases_path(os.path.join(self.tmp, "toyagent.md"), "toyagent")
+
+    def test_cases_under_a_folder_the_command_line_loads_from_are_refused(self):
+        for bad in ("claude/agents/x/cases.toml", "a/.claude/skills/x/cases.toml", "claude/commands/cases.toml"):
+            with self.assertRaises(se.UsageError, msg=bad):
+                se.check_not_loaded(os.path.join(self.tmp, bad), "the case file")
+        se.check_not_loaded(os.path.join(self.tmp, "evals/agents/x/cases.toml"), "the case file")
+        se.check_not_loaded(os.path.join(self.tmp, "claude/CLAUDE.md"), "the case file")
+        code, _, err = self.main(self.agent, "--cases", os.path.join(self.tmp, "layer", "claude", "agents", "c.toml"))
+        self.assertEqual(code, 2)
+        self.assertIn("where the command line loads", err)
+
+
+class AgentConfig(AgentBase):
+    def test_the_model_and_effort_lines_are_removed_and_nothing_else(self):
+        text, removed = se.strip_overrides(AGENT_MD)
+        self.assertEqual(removed, ["model: opus", "effort: high"])
+        self.assertEqual(text, AGENT_MD.replace("model: opus\n", "").replace("effort: high\n", ""))
+        self.assertIn("tools: Read, Grep", text)
+        body_with_model_line = "---\nname: a\ndescription: b\n---\nmodel: this is body text\n"
+        self.assertEqual(se.strip_overrides(body_with_model_line), (body_with_model_line, []))
+        self.assertEqual(se.strip_overrides("no frontmatter\n"), ("no frontmatter\n", []))
+
+    def test_the_agent_arm_holds_only_the_changed_definition_and_the_plain_arm_nothing(self):
+        root = os.path.join(self.tmp, "arms")
+        os.mkdir(root)
+        with_cfg = se.prepare_arm("with", self.agent, root, None, "agent", "toyagent")
+        without_cfg = se.prepare_arm("without", self.agent, root, None, "agent", "toyagent")
+        self.assertEqual(os.listdir(with_cfg), ["agents"])
+        self.assertEqual(os.listdir(os.path.join(with_cfg, "agents")), ["toyagent.md"])
+        with open(os.path.join(with_cfg, "agents", "toyagent.md")) as fh:
+            copied = fh.read()
+        self.assertNotIn("model:", copied)
+        self.assertNotIn("effort:", copied)
+        self.assertIn("tools: Read, Grep", copied)
+        self.assertEqual(os.listdir(without_cfg), [])
+        with open(self.agent) as fh:
+            self.assertEqual(fh.read(), AGENT_MD)  # the original is untouched
+
+    def test_named_paths_are_found_and_classified(self):
+        self.assertEqual(se.named_paths(AGENT_MD),
+                         ["notes/playbook.md", "~/.claude/groundwork/INDEX.md", "fixtures/notes.txt"])
+        cases = se.load_cases(self.cases_path)
+        reach = dict((p, why) for p, why in [(x, se.path_reach(x, cases)) for x in se.named_paths(AGENT_MD)])
+        self.assertIn("absent", reach["notes/playbook.md"])
+        self.assertIn("outside the working folder", reach["~/.claude/groundwork/INDEX.md"])
+        self.assertIn("shipped", reach["fixtures/notes.txt"])
+
+
+class AgentPlan(AgentBase):
+    def plan(self):
+        return se.build_plan(self.agent, se.load_cases(self.cases_path), model="haiku", repeat=1, max_turns=6,
+                             max_cost_run=0.05, max_cost_total=0.30, kind="agent", name="toyagent")
+
+    def test_only_the_agent_arm_is_started_as_the_agent(self):
+        cmds = self.plan()["commands"]
+        self.assertEqual(cmds["with"][cmds["with"].index("--agent") + 1], "toyagent")
+        self.assertEqual(cmds["with"][-2:], ["--", "<request of each case>"])
+        self.assertNotIn("--agent", cmds["without"])
+        self.assertNotIn("--agent", se.build_command("claude", "x", "haiku", 1, 0.1))
+
+    def test_the_printed_plan_names_the_agent_the_removed_lines_the_paths_and_both_environments(self):
+        text = se.format_plan(self.plan())
+        for needle in ("agent: toyagent", "`model: opus`, `effort: high`", "notes/playbook.md: relative",
+                       "holds only agents/toyagent.md", "arm with:", "arm without:", "--agent toyagent",
+                       "turns per run:  6", "cost in total:  $0.30"):
+            self.assertIn(needle, text)
+
+    def test_dry_run_in_agent_mode_runs_and_writes_nothing(self):
+        def never(*a, **k):
+            raise AssertionError("the runner must not be called on a dry run")
+        code, out, err = self.main(self.agent, "--dry-run", runner=never)
+        self.assertEqual(code, 0, err)
+        self.assertIn("agent: toyagent", out)
+        self.assertIn("dry run: nothing was run", out)
+        self.assertFalse(os.path.exists(os.path.join(self.evals, "results")))
+
+
+class AgentComparison(AgentBase):
+    def test_the_agent_arm_is_started_as_the_agent_in_its_own_configuration(self):
+        fake = AgentFake()
+        data = self.compare(fake)
+        self.assertEqual(data["stopped"], "")
+        runs = [c for c in fake.calls if c[0][1:] != ["--version"]]
+        self.assertEqual(len(runs), 4)
+        for argv, cwd, env in runs:
+            self.assertEqual("--agent" in argv, "/with/" in env["CLAUDE_CONFIG_DIR"])
+        self.assertEqual(data["runs"][0]["grades"][0]["passed"], True)   # with-arm text "pineapple"
+        self.assertEqual(data["runs"][1]["grades"][0]["passed"], False)  # plain text "unknown"
+
+    def test_an_agent_missing_from_the_agent_arm_is_rejected(self):
+        data = self.compare(AgentFake(agents=["general-purpose"]))
+        self.assertIn("agent arm did not list the agent 'toyagent'", data["runs"][0]["error"])
+        self.assertEqual(len(data["runs"]), 1)
+
+    def test_an_agent_listed_in_the_plain_arm_stops_everything(self):
+        data = self.compare(AgentFake(agents=["toyagent"]))
+        self.assertEqual(len(data["runs"]), 2)
+        self.assertIn("plain arm lists the agent 'toyagent'", data["runs"][1]["error"])
+        self.assertIn("not isolated", data["stopped"])
+
+    def test_arms_that_differ_by_more_than_the_agent_stop_everything(self):
+        def runner(argv, cwd, env, timeout):
+            if argv[1:] != ["--version"] and os.path.isfile(os.path.join(env["CLAUDE_CONFIG_DIR"], "agents", "toyagent.md")):
+                return se.Output(0, agent_stream("pineapple", agents=["toyagent", "operators-agent"], skills=["builtin"]))
+            return AgentFake()(argv, cwd, env, timeout)
+        data = self.compare(runner)
+        self.assertIn("more than the agent 'toyagent'", data["runs"][1]["error"])
+        self.assertIn("operators-agent", data["runs"][1]["error"])
+
+    def test_a_skill_the_agent_arm_has_extra_also_stops_it(self):
+        def runner(argv, cwd, env, timeout):
+            if argv[1:] != ["--version"] and os.path.isfile(os.path.join(env["CLAUDE_CONFIG_DIR"], "agents", "toyagent.md")):
+                return se.Output(0, agent_stream("pineapple", agents=["toyagent", "general-purpose"], skills=["builtin", "extra"]))
+            return AgentFake()(argv, cwd, env, timeout)
+        data = self.compare(runner)
+        self.assertIn("extra in the agent arm ['extra']", data["runs"][1]["error"])
+
+    def test_an_init_without_an_agents_list_is_reported_as_unverified(self):
+        data = self.compare(AgentFake(agents=None))
+        self.assertTrue(data["agents_unverified"])
+        self.assertIn("did not list its agents", se.render_result(data, "2026-01-02"))
+        self.assertFalse(self.compare(AgentFake())["agents_unverified"])
+
+
+class AgentResult(AgentBase):
+    def test_the_result_says_what_was_removed_what_the_definition_names_and_what_the_plain_arm_saw(self):
+        text = se.render_result(self.compare(AgentFake()), "2026-01-02")
+        for needle in ("# Agent comparison: toyagent", "removed from the temporary copy",
+                       "`model: opus`, `effort: high`", "`notes/playbook.md`: relative; absent",
+                       "`~/.claude/groundwork/INDEX.md`: a path outside", "`fixtures/notes.txt`: shipped",
+                       "agents the plain arm still saw", "`general-purpose`", "started as that agent"):
+            self.assertIn(needle, text)
+
+    def test_a_full_run_writes_beside_the_case_file_and_never_overwrites(self):
+        stub = AgentFake()
+        for expected in ("2026-01-02-haiku.md", "2026-01-02-haiku-2.md"):
+            code, out, err = self.main(self.agent, "--work-root", self.work, runner=stub)
+            self.assertEqual(code, 0, err)
+            self.assertTrue(os.path.isfile(os.path.join(self.evals, "results", expected)), out)
+        self.assertEqual(sorted(os.listdir(self.evals)), ["cases.toml", "fixtures", "results"])
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "layer", "claude", "evals")))
+
+    def test_skill_mode_is_unchanged_by_the_new_fields(self):
+        skill = make_skill(self.tmp)
+        data = se.run_comparison(skill, se.load_cases(os.path.join(skill, "evals", "cases.toml")), runner=Fake(),
+                                 base_dir=os.path.join(skill, "evals"), work_root=self.work)
+        text = se.render_result(data, "2026-01-02")
+        self.assertTrue(text.startswith("# Skill comparison: toy"))
+        self.assertNotIn("paths the definition names", text)
+        self.assertEqual(data["notes"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

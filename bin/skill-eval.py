@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare a skill with the plain model on a few cases: the same request twice, graded cheaply.
+"""Compare a skill or an agent definition with the plain model on a few cases: the same request twice, graded cheaply.
 
 Standard library only, Python 3.11 or newer. Run it when a skill is added or changed, on a small
 model (`standards/philosophy/skills-must-beat-the-plain-model.md`), not on every change of
@@ -40,6 +40,17 @@ per run, and cost for the whole comparison. A result file is written beside the 
 (`evals/results/<date>-<model>.md`), also when the difference is zero, and never overwrites an
 older one.
 
+Agent mode. When the first argument is an agent definition (a `.md` file with `name` and `description`
+in its frontmatter, as under `claude/agents/`) instead of a skill folder, the `with` arm holds exactly
+that file in `<config>/agents/` and is started as that agent (`--agent <name>`); the `without` arm has an
+empty configuration and no agent. The case file is `--cases` (default `evals/agents/<name>/cases.toml` at
+the layer root, the folder above `claude/`); the result is written beside it in `results/`. Neither may
+lie under a `claude/` or `.claude/` folder's `agents`, `skills` or `commands`: the command line would load
+them. The run's `init` message lists the agents it saw, and the same arm check as for skills applies. The
+definition's `model:` and `effort:` lines are removed from the temporary copy, so both arms run on the
+model given here; the result file says so. The paths the definition names are listed in the result file
+and are not resolved: a relative one is absent from the working folder unless a case lists it in `files`.
+
 Exit status: 0 the comparison ran and was recorded, 1 it stopped early (a cap, a failed run, an
 arm that was not isolated), 2 usage error.
 """
@@ -76,10 +87,110 @@ GRADER_KINDS = {
     "tool_called": ("tool",), "tool_not_called": ("tool",),
 }
 FLAG_BITS = {"i": re.I, "m": re.M, "s": re.S}
+#: Frontmatter keys removed from the temporary copy of an agent definition: each can override the
+#: model the operator chose (`model`) or the session's effort (`effort`).
+OVERRIDE_KEYS = ("model", "effort")
+#: Folders under a `claude/` or `.claude/` folder that the command line loads from.
+LOADED_FOLDERS = ("agents", "skills", "commands")
 
 
 class UsageError(Exception):
     """A problem with the arguments or the case file; exit status 2."""
+
+
+# ----------------------------------------------------------------------- skill or agent
+
+def split_frontmatter(text: str) -> tuple[list[str], str] | None:
+    """The frontmatter lines and the body of a markdown file, or None when it has no frontmatter."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None
+    for i in range(1, len(lines)):
+        if lines[i].strip() == "---":
+            return lines[1:i], "\n".join(lines[i + 1:])
+    return None
+
+
+def frontmatter_value(lines: list[str], key: str) -> str | None:
+    for line in lines:
+        m = re.match(rf"{key}:\s*(.*?)\s*$", line)
+        if m:
+            return m.group(1).strip("'\"")
+    return None
+
+
+def detect_subject(arg: str) -> tuple[str, str, str]:
+    """`(kind, path, name)`: `skill` for a folder with SKILL.md, `agent` for a definition file."""
+    path = os.path.abspath(arg)
+    if os.path.isdir(path):
+        if not os.path.isfile(os.path.join(path, "SKILL.md")):
+            raise UsageError(f"{arg}: no SKILL.md in this folder")
+        return "skill", path, os.path.basename(path)
+    if os.path.isfile(path) and path.endswith(".md"):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                parts = split_frontmatter(fh.read())
+        except (OSError, UnicodeDecodeError) as exc:
+            raise UsageError(f"{arg}: cannot read the agent definition: {exc}") from None
+        name = frontmatter_value(parts[0], "name") if parts else None
+        if name and frontmatter_value(parts[0], "description") and re.fullmatch(r"[A-Za-z0-9_.-]+", name):
+            return "agent", path, name
+        raise UsageError(f"{arg}: an agent definition needs `name` and `description` in its frontmatter")
+    raise UsageError(f"{arg}: neither a skill folder (with SKILL.md) nor an agent definition (a .md file)")
+
+
+def strip_overrides(text: str) -> tuple[str, list[str]]:
+    """The definition without its `model:` and `effort:` lines, and the lines removed. Nothing else changes."""
+    parts = split_frontmatter(text)
+    if parts is None:
+        return text, []
+    lines = text.splitlines()
+    removed, kept = [], []
+    for i, line in enumerate(lines):
+        inside = 0 < i <= len(parts[0])
+        if inside and re.match(rf"({'|'.join(OVERRIDE_KEYS)}):", line):
+            removed.append(line.strip())
+        else:
+            kept.append(line)
+    return "\n".join(kept) + ("\n" if text.endswith("\n") else ""), removed
+
+
+def named_paths(text: str) -> list[str]:
+    """Paths the definition's body names in backticks: a token with a '/' or a file extension, no spaces."""
+    parts = split_frontmatter(text)
+    body = parts[1] if parts else text
+    out: list[str] = []
+    for token in re.findall(r"`([^`\s]+)`", body):
+        if token.startswith("-") or "<" in token:
+            continue
+        if ("/" in token or re.search(r"[A-Za-z]\.[A-Za-z]{1,5}$", token)) and token not in out:
+            out.append(token)
+    return out
+
+
+def path_reach(path: str, cases: list["Case"]) -> str:
+    if any(path in c.files for c in cases):
+        return "shipped as an input file by a case"
+    if path.startswith(("~", "/")):
+        return "a path outside the working folder; not isolated by this tool"
+    return "relative; absent from the empty working folder"
+
+
+def check_not_loaded(path: str, what: str) -> None:
+    """Refuse a case file under a `claude/` or `.claude/` folder's agents, skills or commands."""
+    parts = os.path.abspath(path).split(os.sep)
+    for a, b in zip(parts, parts[1:]):
+        if a in ("claude", ".claude") and b in LOADED_FOLDERS:
+            raise UsageError(f"{what} lies under {a}/{b}/, where the command line loads agents, skills "
+                             f"and commands from; keep cases and results elsewhere")
+
+
+def default_cases_path(agent_file: str, name: str) -> str:
+    """`evals/agents/<name>/cases.toml` at the layer root: the folder above `claude/agents/`."""
+    folder = os.path.dirname(agent_file)
+    if os.path.basename(folder) != "agents" or os.path.basename(os.path.dirname(folder)) != "claude":
+        raise UsageError("the definition is not under claude/agents/, so there is no default case file; pass --cases")
+    return os.path.join(os.path.dirname(os.path.dirname(folder)), "evals", "agents", name, "cases.toml")
 
 
 # ------------------------------------------------------------------------------- case file
@@ -200,8 +311,10 @@ def case_warnings(cases: list[Case]) -> list[str]:
 
 # ----------------------------------------------------------------------- command and plan
 
-def build_command(claude: str, request: str, model: str, max_turns: int, max_cost: float) -> list[str]:
-    """The headless command line of one run. The same for both arms: only the config dir differs."""
+def build_command(claude: str, request: str, model: str, max_turns: int, max_cost: float,
+                  agent: str | None = None) -> list[str]:
+    """The headless command line of one run. The same for both arms: only the config dir differs
+    (and, in agent mode, `--agent <name>` for the `with` arm: it starts the session as that agent)."""
     return [
         claude, "-p",
         "--model", model,
@@ -212,15 +325,26 @@ def build_command(claude: str, request: str, model: str, max_turns: int, max_cos
         "--permission-prompts", "none",       # anything that would ask is denied, never waits
         "--strict-mcp-config",                # no MCP servers: none are passed
         "--no-session-persistence",
+        *(["--agent", agent] if agent else []),
         "--", request,
     ]
 
 
 def build_plan(skill_dir: str, cases: list[Case], *, model: str, repeat: int, max_turns: int,
-               max_cost_run: float, max_cost_total: float, claude: str = "claude") -> dict:
+               max_cost_run: float, max_cost_total: float, claude: str = "claude", kind: str = "skill",
+               name: str | None = None) -> dict:
     runs = len(cases) * repeat * len(ARMS)
+    agent = kind == "agent"
+    name = name or os.path.basename(os.path.abspath(skill_dir))
+    extra = {}
+    if agent:
+        with open(skill_dir, encoding="utf-8") as fh:
+            text = fh.read()
+        extra = {"removed": strip_overrides(text)[1],
+                 "named_paths": [(p, path_reach(p, cases)) for p in named_paths(text)]}
     return {
-        "skill": os.path.basename(os.path.abspath(skill_dir)),
+        "kind": kind,
+        "skill": name,
         "model": model,
         "repeat": repeat,
         "cases": [{"id": c.id, "graders": len(c.graders), "files": len(c.files)} for c in cases],
@@ -229,12 +353,15 @@ def build_plan(skill_dir: str, cases: list[Case], *, model: str, repeat: int, ma
         "max_cost_per_run": max_cost_run,
         "max_cost_total": max_cost_total,
         "worst_case_cost": round(runs * max_cost_run, 4),
-        "commands": {arm: build_command(claude, "<request of each case>", model, max_turns, max_cost_run)
+        "commands": {arm: build_command(claude, "<request of each case>", model, max_turns, max_cost_run,
+                                        name if agent and arm == "with" else None)
                      for arm in ARMS},
         "environment": {
-            "with": {"CLAUDE_CONFIG_DIR": "<temporary>/with/config  (holds only skills/<skill>/)", **ARM_ENV},
+            "with": {"CLAUDE_CONFIG_DIR": ("<temporary>/with/config  (holds only agents/" + name + ".md)") if agent
+                     else "<temporary>/with/config  (holds only skills/<skill>/)", **ARM_ENV},
             "without": {"CLAUDE_CONFIG_DIR": "<temporary>/without/config  (empty)", **ARM_ENV},
         },
+        **extra,
         "working_folder": "<temporary>/<arm>/work-<n>  (its own git repository: empty, plus the case's input files)",
         "warnings": case_warnings(cases),
     }
@@ -242,7 +369,7 @@ def build_plan(skill_dir: str, cases: list[Case], *, model: str, repeat: int, ma
 
 def format_plan(plan: dict) -> str:
     lines = [
-        f"skill: {plan['skill']}   model alias: {plan['model']}   repeat: {plan['repeat']}",
+        f"{plan.get('kind', 'skill')}: {plan['skill']}   model alias: {plan['model']}   repeat: {plan['repeat']}",
         f"cases: " + ", ".join(f"{c['id']} ({c['graders']} graders)" for c in plan["cases"]),
         f"runs: {plan['runs']} ({len(plan['cases'])} cases x {plan['repeat']} repeat x {len(ARMS)} arms)",
         "caps, set before the run:",
@@ -254,6 +381,11 @@ def format_plan(plan: dict) -> str:
         lines.append("  the total cap is below the worst case: the comparison stops early when it is reached")
     for w in plan["warnings"]:
         lines.append(f"warning: {w}")
+    if plan.get("kind") == "agent":
+        lines.append("removed from the temporary copy of the definition (so both arms run on the model above): "
+                     + (", ".join(f"`{x}`" for x in plan["removed"]) or "nothing, it has no model or effort line"))
+        lines.append("paths the definition names (not resolved by this tool):")
+        lines += [f"  {p}: {why}" for p, why in plan["named_paths"]] or ["  none"]
     for arm in ARMS:
         env = " ".join(f"{k}={v}" for k, v in plan["environment"][arm].items())
         lines.append(f"arm {arm}:")
@@ -285,6 +417,7 @@ class Record:
     tools: list[str] = field(default_factory=list)
     models: list[str] = field(default_factory=list)
     skills: list[str] | None = None
+    agents: list[str] | None = None
     subtype: str = ""
     is_error: bool = False
     problem: str = ""
@@ -306,6 +439,8 @@ def parse_run(stdout: str) -> Record:
         if kind == "system" and ev.get("subtype") == "init":
             if isinstance(ev.get("skills"), list):
                 rec.skills = [str(s.get("name") if isinstance(s, dict) else s) for s in ev["skills"]]
+            if isinstance(ev.get("agents"), list):
+                rec.agents = [str(a.get("name") if isinstance(a, dict) else a) for a in ev["agents"]]
             if ev.get("model"):
                 rec.models.append(str(ev["model"]))
         elif kind == "assistant":
@@ -390,13 +525,21 @@ def subprocess_runner(argv: list[str], cwd: str, env: dict[str, str], timeout: i
     return Output(done.returncode, done.stdout, done.stderr)
 
 
-def prepare_arm(arm: str, skill_dir: str, root: str, credentials: str | None) -> str:
-    """Create `<root>/<arm>/config`: empty for `without`, holding only this skill for `with`."""
+def prepare_arm(arm: str, skill_dir: str, root: str, credentials: str | None, kind: str = "skill",
+                name: str | None = None) -> str:
+    """Create `<root>/<arm>/config`: empty for `without`, holding only this skill (or, in agent mode, only
+    this definition without its `model:` and `effort:` lines) for `with`."""
     config = os.path.join(root, arm, "config")
     os.makedirs(config)
     if credentials and os.path.isfile(credentials):
         os.symlink(credentials, os.path.join(config, ".credentials.json"))  # a link: never copied
-    if arm == "with":
+    if arm == "with" and kind == "agent":
+        with open(skill_dir, encoding="utf-8") as fh:
+            text = strip_overrides(fh.read())[0]
+        os.makedirs(os.path.join(config, "agents"))
+        with open(os.path.join(config, "agents", f"{name}.md"), "w", encoding="utf-8") as fh:
+            fh.write(text)
+    elif arm == "with":
         name = os.path.basename(os.path.abspath(skill_dir))
 
         def ignore(folder, names):
@@ -412,16 +555,29 @@ def run_comparison(skill_dir: str, cases: list[Case], *, runner=subprocess_runne
                    max_cost_run: float = DEFAULT_MAX_COST_RUN, max_cost_total: float = DEFAULT_MAX_COST_TOTAL,
                    claude: str = "claude", base_dir: str | None = None, work_root: str | None = None,
                    credentials: str | None = None, timeout: int = DEFAULT_TIMEOUT,
-                   raw_dir: str | None = None, log=lambda s: None) -> dict:
-    """Run every case in both arms, caps enforced here. Returns the data the result file is built from."""
-    name = os.path.basename(os.path.abspath(skill_dir))
+                   raw_dir: str | None = None, log=lambda s: None, kind: str = "skill",
+                   name: str | None = None) -> dict:
+    """Run every case in both arms, caps enforced here. Returns the data the result file is built from.
+
+    `kind` is `skill` (`skill_dir` is the folder) or `agent` (`skill_dir` is the definition file, `name` its name)."""
+    agent = kind == "agent"
+    name = name or os.path.basename(os.path.abspath(skill_dir))
     root = tempfile.mkdtemp(prefix="skill-eval-", dir=work_root)
     runs: list[dict] = []
     spent, stopped, notes = 0.0, "", []
     seen_skills: dict[str, set] = {}
+    seen_agents: dict[str, set] = {}
+    paths: list[tuple[str, str]] = []
+    if agent:
+        with open(skill_dir, encoding="utf-8") as fh:
+            text = fh.read()
+        removed = strip_overrides(text)[1]
+        notes.append("removed from the temporary copy of the definition, so both arms run on the model above: "
+                     + (", ".join(f"`{x}`" for x in removed) or "nothing, it has no model or effort line"))
+        paths = [(x, path_reach(x, cases)) for x in named_paths(text)]
     versions = runner([claude, "--version"], root, dict(os.environ), 30)
     try:
-        configs = {arm: prepare_arm(arm, skill_dir, root, credentials) for arm in ARMS}
+        configs = {arm: prepare_arm(arm, skill_dir, root, credentials, kind, name) for arm in ARMS}
         for case in cases:
             for rep in range(1, repeat + 1):
                 for arm in ARMS:
@@ -441,7 +597,8 @@ def run_comparison(skill_dir: str, cases: list[Case], *, runner=subprocess_runne
                         os.makedirs(os.path.dirname(dest), exist_ok=True)
                         shutil.copyfile(os.path.join(base_dir or ".", rel), dest)
                     before = snapshot(work)
-                    argv = build_command(claude, case.request, model, max_turns, cap)
+                    argv = build_command(claude, case.request, model, max_turns, cap,
+                                         name if agent and arm == "with" else None)
                     env = dict(os.environ)
                     env.update(ARM_ENV)
                     env["CLAUDE_CONFIG_DIR"] = configs[arm]
@@ -458,22 +615,31 @@ def run_comparison(skill_dir: str, cases: list[Case], *, runner=subprocess_runne
                         error = f"the run reported an error ({rec.subtype})"
                     if out.returncode and out.stderr.strip():
                         error += f": {out.stderr.strip().splitlines()[-1][:200]}"
-                    if not error and rec.skills is not None:
-                        has = name in rec.skills
+                    listed = rec.agents if agent else rec.skills
+                    if not error and listed is not None:
+                        has = name in listed
                         if arm == "with" and not has:
-                            error = f"the skill arm did not list the skill {name!r}; arms are not isolated"
+                            error = f"the {kind} arm did not list the {kind} {name!r}; arms are not isolated"
                         elif arm == "without" and has:
-                            error = f"the plain arm lists the skill {name!r}; arms are not isolated"
+                            error = f"the plain arm lists the {kind} {name!r}; arms are not isolated"
                     if not error and rec.cost is None:
                         error = "the run did not report its cost, so the cost cap cannot be enforced"
                     if not error and rec.skills is not None:
                         seen_skills.setdefault(arm, set(rec.skills))
                         if len(seen_skills) == 2:
-                            extra = seen_skills["with"] - seen_skills["without"] - {name}
+                            extra = seen_skills["with"] - seen_skills["without"] - ({name} if not agent else set())
                             lost = seen_skills["without"] - seen_skills["with"]
                             if extra or lost:
-                                error = (f"the arms differ by more than the skill {name!r}: "
-                                         f"extra in the skill arm {sorted(extra)}, missing {sorted(lost)}")
+                                error = (f"the arms differ by more than the {kind} {name!r}: "
+                                         f"extra in the {kind} arm {sorted(extra)}, missing {sorted(lost)}")
+                    if not error and agent and rec.agents is not None:
+                        seen_agents.setdefault(arm, set(rec.agents))
+                        if len(seen_agents) == 2:
+                            extra = seen_agents["with"] - seen_agents["without"] - {name}
+                            lost = seen_agents["without"] - seen_agents["with"]
+                            if extra or lost:
+                                error = (f"the arms differ by more than the agent {name!r}: "
+                                         f"extra in the agent arm {sorted(extra)}, missing {sorted(lost)}")
                     if not error and not capped and rec.turns is not None and rec.turns > max_turns:
                         error = f"{rec.turns} turns exceed the cap of {max_turns}"
                     spent += rec.cost or 0.0
@@ -481,7 +647,7 @@ def run_comparison(skill_dir: str, cases: list[Case], *, runner=subprocess_runne
                     runs.append({"case": case.id, "repeat": rep, "arm": arm, "error": error,
                                  "turns": rec.turns, "cost": rec.cost, "subtype": rec.subtype, "capped": capped,
                                  "grades": graded, "tools": rec.tools, "models": rec.models,
-                                 "skills": rec.skills})
+                                 "skills": rec.skills, "agents": rec.agents})
                     if error:
                         stopped = f"run {len(runs)} ({case.id}, {arm}) failed: {error}"
                     elif spent >= max_cost_total:
@@ -498,14 +664,16 @@ def run_comparison(skill_dir: str, cases: list[Case], *, runner=subprocess_runne
             if m not in models:
                 models.append(m)
     return {
-        "skill": name, "model_alias": model, "models": models,
+        "kind": kind, "skill": name, "model_alias": model, "named_paths": paths, "models": models,
         "claude_version": (versions.stdout.strip().splitlines() or ["unknown"])[0] if versions.returncode == 0 else "unknown",
         "repeat": repeat, "max_turns": max_turns, "max_cost_run": max_cost_run,
         "max_cost_total": max_cost_total, "spent": round(spent, 4), "stopped": stopped,
         "cases": [c.id for c in cases], "promises": {c.id: c.promise for c in cases},
         "runs": runs, "notes": notes,
         "plain_arm_skills": sorted(seen_skills.get("without", [])) if "without" in seen_skills else None,
+        "plain_arm_agents": sorted(seen_agents.get("without", [])) if "without" in seen_agents else None,
         "skills_unverified": any(r["skills"] is None for r in runs),
+        "agents_unverified": agent and any(r["agents"] is None for r in runs),
     }
 
 
@@ -544,18 +712,32 @@ def _diff(a, b, spec):
 def render_result(data: dict, today: str) -> str:
     table = summarize(data)
     exact = ", ".join(data["models"]) or "not reported"
+    agent = data.get("kind") == "agent"
     lines = [
-        f"# Skill comparison: {data['skill']} ({today})", "",
+        f"# {'Agent' if agent else 'Skill'} comparison: {data['skill']} ({today})", "",
         f"- model alias: `{data['model_alias']}`; exact model id as reported: `{exact}`",
         f"- command line version: {data['claude_version']}",
         f"- runs per arm and case: {data['repeat']}; turn cap per run {data['max_turns']}; "
         f"cost cap per run ${data['max_cost_run']:.2f}; cost cap in total ${data['max_cost_total']:.2f}; "
         f"spent ${data['spent']:.4f}",
-        "- arms: `with` has exactly this skill in an empty temporary configuration directory; `without` has an "
-        "empty one; same request, tools and input files",
+        ("- arms: `with` has exactly this agent definition in an empty temporary configuration directory and is "
+         "started as that agent (`--agent`); `without` has an empty one and no agent; same request and input "
+         "files. The definition's own tool list applies to the `with` arm only."
+         if agent else
+         "- arms: `with` has exactly this skill in an empty temporary configuration directory; `without` has an "
+         "empty one; same request, tools and input files"),
         "- both arms also set " + ", ".join(f"`{k}=1`" for k in ARM_ENV) + " and run in an empty folder that is its own git repository",
         "- graders: pattern, file and tool checks only; no model as judge", "",
     ]
+    for note in data["notes"]:
+        lines.append(f"- {note}")
+    if agent:
+        lines.append("- paths the definition names, not resolved by this tool (what the `with` arm could read):")
+        lines += [f"  - `{p}`: {why}" for p, why in data["named_paths"]] or ["  - none"]
+        lines.append("")
+    if data.get("plain_arm_agents") is not None:
+        lines += ["- agents the plain arm still saw (built in; the same in both arms apart from this agent): "
+                  + (", ".join(f"`{x}`" for x in data["plain_arm_agents"]) or "none"), ""]
     if data.get("plain_arm_skills") is not None:
         lines += ["- skills the plain arm still saw (built in; the same in both arms apart from this skill): "
                   + (", ".join(f"`{x}`" for x in data["plain_arm_skills"]) or "none"), ""]
@@ -563,6 +745,9 @@ def render_result(data: dict, today: str) -> str:
         lines += [f"**Stopped early: {data['stopped']}.** Cases or repeats after that point were not run.", ""]
     if data.get("skills_unverified"):
         lines += ["Note: the run's init message did not list its skills, so the isolation of the arms is not "
+                  "verified by the run itself.", ""]
+    if data.get("agents_unverified"):
+        lines += ["Note: the run's init message did not list its agents, so the isolation of the arms is not "
                   "verified by the run itself.", ""]
     lines += ["## Per case", "",
               "| case | arm | grade | turns | cost (USD) | runs |", "| --- | --- | --- | --- | --- | --- |"]
@@ -607,9 +792,10 @@ def render_result(data: dict, today: str) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def write_result(skill_dir: str, model_alias: str, today: str, content: str) -> str:
-    """Write `evals/results/<date>-<model>.md`; an existing file is never overwritten (`-2`, `-3`, ...)."""
-    folder = os.path.join(skill_dir, "evals", "results")
+def write_result(skill_dir: str, model_alias: str, today: str, content: str, folder: str | None = None) -> str:
+    """Write `evals/results/<date>-<model>.md`; an existing file is never overwritten (`-2`, `-3`, ...).
+    In agent mode `folder` is `results/` beside the case file."""
+    folder = folder or os.path.join(skill_dir, "evals", "results")
     os.makedirs(folder, exist_ok=True)
     stem = f"{today}-{re.sub(r'[^A-Za-z0-9._-]+', '-', model_alias)}"
     n = 1
@@ -630,8 +816,10 @@ def build_parser() -> argparse.ArgumentParser:
         prog="skill-eval", description=__doc__.split("\n\n")[0],
         epilog="Run it when a skill is added or changed, on a small model; see the top of this script "
                "for the case file and the exit status.")
-    p.add_argument("skill", help="the skill folder (holds SKILL.md)")
-    p.add_argument("--cases", help="the case file (default: <skill>/evals/cases.toml)")
+    p.add_argument("skill", help="the skill folder (holds SKILL.md) or an agent definition (a .md file with name and "
+                   "description in its frontmatter, started as that agent in the with arm)")
+    p.add_argument("--cases", help="the case file (default: <skill>/evals/cases.toml; for an agent definition "
+                   "claude/agents/<name>.md: evals/agents/<name>/cases.toml at the layer root)")
     p.add_argument("--model", default=DEFAULT_MODEL, help="alias or full name the command line accepts (default %(default)s)")
     p.add_argument("--repeat", type=int, default=DEFAULT_REPEAT, help="runs per arm and case (default %(default)s)")
     p.add_argument("--max-turns", type=int, default=DEFAULT_MAX_TURNS, help="turn cap per run (default %(default)s)")
@@ -648,22 +836,25 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None, runner=subprocess_runner, today: str | None = None) -> int:
     args = build_parser().parse_args(argv)  # a usage error exits with status 2
     try:
-        skill = os.path.abspath(args.skill)
-        if not os.path.isfile(os.path.join(skill, "SKILL.md")):
-            raise UsageError(f"{args.skill}: no SKILL.md in this folder")
+        kind, skill, name = detect_subject(args.skill)
         if args.repeat < 1 or args.max_turns < 1 or args.timeout < 1:
             raise UsageError("--repeat, --max-turns and --timeout must be at least 1")
         if args.max_cost_run <= 0 or args.max_cost_total <= 0:
             raise UsageError("the cost caps must be above zero: a run without a cap is not allowed")
         if args.work_root and not os.path.isdir(args.work_root):
             raise UsageError(f"--work-root {args.work_root}: not a folder")
-        cases_path = args.cases or os.path.join(skill, "evals", "cases.toml")
+        if kind == "agent":
+            cases_path = args.cases or default_cases_path(skill, name)
+            check_not_loaded(cases_path, "the case file")
+        else:
+            cases_path = args.cases or os.path.join(skill, "evals", "cases.toml")
         cases = load_cases(cases_path)
     except UsageError as exc:
         print(f"skill-eval: {exc}", file=sys.stderr)
         return 2
     plan = build_plan(skill, cases, model=args.model, repeat=args.repeat, max_turns=args.max_turns,
-                      max_cost_run=args.max_cost_run, max_cost_total=args.max_cost_total, claude=args.claude)
+                      max_cost_run=args.max_cost_run, max_cost_total=args.max_cost_total, claude=args.claude,
+                      kind=kind, name=name)
     print(format_plan(plan))
     if args.dry_run:
         print("\ndry run: nothing was run and nothing was written")
@@ -674,9 +865,10 @@ def main(argv: list[str] | None = None, runner=subprocess_runner, today: str | N
                           max_cost_total=args.max_cost_total, claude=args.claude,
                           base_dir=os.path.dirname(os.path.abspath(cases_path)), work_root=args.work_root,
                           credentials=os.path.join(config_home, ".credentials.json"), timeout=args.timeout,
-                          raw_dir=args.raw_dir, log=lambda s: print(s, flush=True))
+                          raw_dir=args.raw_dir, log=lambda s: print(s, flush=True), kind=kind, name=name)
     day = today or datetime.date.today().isoformat()
-    path = write_result(skill, args.model, day, render_result(data, day))
+    results = os.path.join(os.path.dirname(os.path.abspath(cases_path)), "results") if kind == "agent" else None
+    path = write_result(skill, args.model, day, render_result(data, day), results)
     print(f"\nresult: {path}\nspent: ${data['spent']:.4f} of ${args.max_cost_total:.2f}")
     if data["stopped"]:
         print(f"stopped early: {data['stopped']}", file=sys.stderr)

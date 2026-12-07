@@ -134,7 +134,7 @@ Run `just` for the full list.
 | `just migrate-from-heimathafen <layer> [--dry-run]` | rewrite a layer built on the former heimathafen base to the groundwork names; see [`docs/migrating-from-heimathafen.md`](docs/migrating-from-heimathafen.md) |
 | `just gwk-test` | the mechanism's own unit tests |
 | `just quarantine-scan <folder> [--json]` | the mechanical first scan of a quarantined folder (see below) |
-| `just skill-eval <skill-folder> [--dry-run ...]` | the skill-against-plain-model comparison (see below) |
+| `just skill-eval <skill-folder or agent-file> [--dry-run ...]` | the skill- or agent-against-plain-model comparison (see below) |
 
 A layer's own configuration lives in `groundwork-layer.toml`; its keys are documented in
 [`docs/layers.md`](docs/layers.md).
@@ -158,20 +158,25 @@ is a finding to explain, not a verdict, and a clean run is not a review: the las
 nothing was read in full and nothing was executed. Exit status: `0` nothing found, `1` at least
 one finding, `2` usage error. `--json` prints the same report as JSON.
 
-**`bin/skill-eval.py <skill-folder> [--dry-run]`** runs the comparison that
-`standards/philosophy/skills-must-beat-the-plain-model.md` asks for, when a skill is added or
-changed: the same requests twice, headless, with exactly that skill available and with none, each
-arm in its own temporary configuration directory (`CLAUDE_CONFIG_DIR`) and its own empty working
-folder, on a small model (`--model haiku` by default). Cases are in `<skill>/evals/cases.toml`: a
-request, optional input files and cheap graders (a pattern that must or must not match, a file
-that must or must not be written, a tool that must or must not be called; no model as judge).
-Caps on turns and cost per run and for the whole comparison are set before the run and printed;
+**`bin/skill-eval.py <skill-folder or agent-file> [--dry-run]`** runs the comparison that
+`standards/philosophy/skills-must-beat-the-plain-model.md` asks for, when a skill or an agent
+definition is added or changed: the same requests twice, headless, with exactly that skill (or
+that agent definition, started as the agent) available and with none, each arm in its own
+temporary configuration directory (`CLAUDE_CONFIG_DIR`) and its own empty working folder, on a
+small model (`--model haiku` by default). Cases are in `<skill>/evals/cases.toml`, or for an agent
+in `evals/agents/<name>/cases.toml` at the layer root (or `--cases`; never under a `claude/`
+folder's `agents`, `skills` or `commands`, which the command line loads): a request, optional
+input files and cheap graders (a pattern that must or must not match, a file that must or must
+not be written, a tool that must or must not be called; no model as judge). For an agent, the
+`model:` and `effort:` lines are removed from the temporary copy so both arms run on the chosen
+model, and the result lists the paths the definition names, which the tool does not resolve. Caps
+on turns and cost per run and for the whole comparison are set before the run and printed;
 `--dry-run` prints them and the two commands and runs nothing. `--repeat N` is for the recorded
-comparison. The result is written to `<skill>/evals/results/<date>-<model>.md`, also when the
-difference is zero, and never overwrites an older one. Exit status: `0` the comparison ran and
-was recorded, `1` it stopped early (a cap, a failed run, arms that were not isolated), `2` usage
-error. It needs Claude Code on the path, and a login in the default configuration directory (or
-`ANTHROPIC_API_KEY`).
+comparison. The result is written to `evals/results/<date>-<model>.md` beside the cases, also
+when the difference is zero, and never overwrites an older one. Exit status: `0` the comparison
+ran and was recorded, `1` it stopped early (a cap, a failed run, arms that were not isolated),
+`2` usage error. It needs Claude Code on the path, and a login in the default configuration
+directory (or `ANTHROPIC_API_KEY`).
 
 ## What this is not
 
