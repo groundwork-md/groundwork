@@ -812,5 +812,242 @@ class AgentResult(AgentBase):
         self.assertEqual(data["notes"], [])
 
 
+# ------------------------------------------------------------------- support files and the home
+
+SUPPORT_TOML = 'support = ["notes/playbook.md", "notes/other.md"]\n' + CASES_TOML
+
+
+class Spy:
+    """An `AgentFake` that also records, per call, what the arm's folders held when the run started."""
+
+    def __init__(self):
+        self.inner = AgentFake()
+        self.seen = []
+
+    def __call__(self, argv, cwd, env, timeout):
+        if argv[1:] != ["--version"]:
+            home = env.get("HOME", "")
+            self.seen.append({
+                "arm": "with" if "--agent" in argv else "without",
+                "cwd": cwd,
+                "support": sorted(f for f in ("notes/playbook.md", "notes/other.md")
+                                  if os.path.isfile(os.path.join(cwd, f))),
+                "home": home,
+                "home_files": os.listdir(home) if os.path.isdir(home) else None,
+            })
+        return self.inner(argv, cwd, env, timeout)
+
+
+class SupportBase(AgentBase):
+    def setUp(self):
+        super().setUp()
+        self.root = os.path.join(self.tmp, "layer")
+        os.makedirs(os.path.join(self.root, "notes"))
+        for n in ("playbook.md", "other.md"):
+            with open(os.path.join(self.root, "notes", n), "w") as fh:
+                fh.write(f"{n}\n")
+        self.write_cases(SUPPORT_TOML)
+
+    def write_cases(self, text):
+        with open(self.cases_path, "w") as fh:
+            fh.write(text)
+
+
+class SupportParser(SupportBase):
+    def bad(self, text, message):
+        with self.assertRaises(se.UsageError) as ctx:
+            se.parse_support(text)
+        self.assertIn(message, str(ctx.exception))
+
+    def test_a_list_of_relative_paths_is_accepted_and_no_list_means_none(self):
+        self.assertEqual(se.parse_support(SUPPORT_TOML), ["notes/playbook.md", "notes/other.md"])
+        self.assertEqual(se.parse_support(CASES_TOML), [])
+        self.assertEqual(len(se.load_cases(self.cases_path)), 2)  # the key does not disturb the cases
+
+    def test_each_refused_shape_has_a_reason(self):
+        case = '[[case]]\nid = "a"\nrequest = "r"\n'
+        self.bad("[[case", "not valid TOML")
+        self.bad('support = "notes/x.md"\n' + case, "list of paths")
+        self.bad("support = [1]\n" + case, "list of paths")
+        self.bad('support = [""]\n' + case, "relative path")
+        self.bad('support = ["/etc/passwd"]\n' + case, "relative path")
+        self.bad('support = ["../outside.md"]\n' + case, "relative path")
+        self.bad('support = ["a/../../b.md"]\n' + case, "relative path")
+        self.bad('support = ["a.md", "a.md"]\n' + case, "twice")
+        self.bad(case + 'support = ["a.md"]\n', "belongs at the top")
+        self.bad(case + '[[case.grader]]\nkind = "tool_called"\ntool = "T"\nsupport = ["a.md"]\n', "belongs at the top")
+
+
+class SupportFiles(SupportBase):
+    def refuse(self, paths, message, cases=()):
+        with self.assertRaises(se.UsageError) as ctx:
+            se.check_support(paths, self.root, list(cases))
+        self.assertIn(message, str(ctx.exception))
+
+    def test_existing_files_pass(self):
+        se.check_support(["notes/playbook.md"], self.root, [])
+
+    def test_a_missing_file_a_folder_and_a_path_leaving_the_root_are_refused(self):
+        self.refuse(["notes/none.md"], "not a file")
+        self.refuse(["notes"], "not a file")
+        with open(os.path.join(self.tmp, "outside.md"), "w") as fh:
+            fh.write("x\n")
+        self.refuse(["../outside.md"], "leaves the root")
+
+    def test_a_symbolic_link_is_refused_as_the_file_and_as_a_folder_on_the_way(self):
+        os.symlink(os.path.join(self.root, "notes", "playbook.md"), os.path.join(self.root, "notes", "link.md"))
+        os.symlink(os.path.join(self.root, "notes"), os.path.join(self.root, "linked"))
+        self.refuse(["notes/link.md"], "symbolic link")
+        self.refuse(["linked/playbook.md"], "symbolic link")
+
+    def test_a_path_under_a_folder_the_command_line_loads_from_is_refused(self):
+        os.makedirs(os.path.join(self.root, ".claude", "agents"))
+        with open(os.path.join(self.root, ".claude", "agents", "x.md"), "w") as fh:
+            fh.write("x\n")
+        self.refuse([".claude/agents/x.md"], "where the command line loads")
+
+    def test_a_file_that_is_also_a_case_input_is_refused(self):
+        cases = se.load_cases(self.cases_path)
+        os.makedirs(os.path.join(self.root, "fixtures"))
+        with open(os.path.join(self.root, "fixtures", "notes.txt"), "w") as fh:
+            fh.write("x\n")
+        self.refuse(["fixtures/notes.txt"], "one file, one place", cases)
+
+    def test_a_usage_error_from_main_exits_2_before_anything_runs(self):
+        self.write_cases('support = ["notes/none.md"]\n' + CASES_TOML)
+        def never(*a, **k):
+            raise AssertionError("must not run")
+        code, out, err = self.main(self.agent, runner=never)
+        self.assertEqual(code, 2)
+        self.assertIn("not a file", err)
+
+    def test_an_agent_outside_claude_agents_needs_a_support_root(self):
+        loose = os.path.join(self.tmp, "loose", "toyagent.md")
+        os.makedirs(os.path.dirname(loose))
+        with open(loose, "w") as fh:
+            fh.write(AGENT_MD)
+        code, out, err = self.main(loose, "--cases", self.cases_path, "--dry-run")
+        self.assertEqual(code, 2)
+        self.assertIn("--support-root", err)
+        code, out, err = self.main(loose, "--cases", self.cases_path, "--support-root", self.root, "--dry-run")
+        self.assertEqual(code, 0, err)
+        self.assertIn("notes/playbook.md", out)
+
+
+class SupportComparison(SupportBase):
+    def test_the_files_are_in_the_with_arms_folder_only_at_the_same_relative_path(self):
+        spy = Spy()
+        self.compare(spy, support=["notes/playbook.md", "notes/other.md"], support_root=self.root)
+        by_arm = {a: [s for s in spy.seen if s["arm"] == a] for a in se.ARMS}
+        self.assertEqual(len(by_arm["with"]), 2)
+        self.assertEqual(len(by_arm["without"]), 2)
+        for s in by_arm["with"]:
+            self.assertEqual(s["support"], ["notes/other.md", "notes/playbook.md"])
+        for s in by_arm["without"]:
+            self.assertEqual(s["support"], [])
+
+    def test_without_a_support_list_nothing_is_copied(self):
+        spy = Spy()
+        self.compare(spy)
+        self.assertTrue(all(s["support"] == [] for s in spy.seen))
+
+    def test_a_support_file_is_not_graded_as_written_by_the_run(self):
+        self.write_cases(SUPPORT_TOML.replace('path = "invented.md"', 'path = "notes/playbook.md"'))
+        data = self.compare(AgentFake(), support=["notes/playbook.md", "notes/other.md"], support_root=self.root)
+        runs = [r for r in data["runs"] if r["case"] == "no-invention"]
+        self.assertTrue(runs and all(g["passed"] for r in runs for g in r["grades"]), runs)
+
+    def test_no_copy_is_kept_beside_the_case_file_or_in_the_layer(self):
+        code, out, err = self.main(self.agent, "--work-root", self.work)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(sorted(os.listdir(self.evals)), ["cases.toml", "fixtures", "results"])
+        self.assertEqual(sorted(os.listdir(os.path.join(self.root, "notes"))), ["other.md", "playbook.md"])
+
+    def test_the_default_root_in_skill_mode_is_the_skill_folder(self):
+        skill = make_skill(self.tmp)
+        with open(os.path.join(skill, "evals", "cases.toml"), "w") as fh:
+            fh.write('support = ["scripts/run.sh"]\n' + CASES_TOML)
+        code, out, err = self.main(skill, "--dry-run")
+        self.assertEqual(code, 0, err)
+        self.assertIn("scripts/run.sh", out)
+        with open(os.path.join(skill, "evals", "cases.toml"), "w") as fh:
+            fh.write('support = ["scripts/none.sh"]\n' + CASES_TOML)
+        code, out, err = self.main(skill, "--dry-run")
+        self.assertEqual(code, 2)
+
+
+class SupportPlanAndResult(SupportBase):
+    SUPPORT = ["notes/playbook.md", "notes/other.md"]
+
+    def test_the_plan_and_the_dry_run_list_the_support_files(self):
+        plan = se.build_plan(self.agent, se.load_cases(self.cases_path), model="haiku", repeat=1, max_turns=6,
+                             max_cost_run=0.05, max_cost_total=0.30, kind="agent", name="toyagent", support=self.SUPPORT)
+        self.assertEqual(plan["support"], self.SUPPORT)
+        text = se.format_plan(plan)
+        self.assertIn("support files (copied into the with arm's working folder only):", text)
+        self.assertIn("  notes/other.md", text)
+        self.assertIn("with arm only, the support files", text)
+        code, out, err = self.main(self.agent, "--dry-run")
+        self.assertEqual(code, 0, err)
+        self.assertIn("  notes/playbook.md", out)
+
+    def test_a_definition_path_is_reported_as_provided_by_exact_path_or_by_bare_name(self):
+        cases = se.load_cases(self.cases_path)
+        self.assertIn("provided to the `with` arm only", se.path_reach("notes/playbook.md", cases, self.SUPPORT))
+        self.assertIn("support file `notes/other.md`", se.path_reach("other.md", cases, self.SUPPORT))
+        self.assertIn("absent", se.path_reach("notes/playbook.md", cases))
+        self.assertIn("absent", se.path_reach("elsewhere/other.md", cases, self.SUPPORT))
+        self.assertIn("outside the working folder", se.path_reach("~/other.md", cases, self.SUPPORT))
+
+    def test_the_result_lists_the_support_files_and_says_which_named_paths_were_provided(self):
+        data = self.compare(AgentFake(), support=self.SUPPORT, support_root=self.root)
+        text = se.render_result(data, "2026-01-02")
+        self.assertIn("support files, copied into the `with` arm's working folder only", text)
+        self.assertIn("  - `notes/other.md`", text)
+        self.assertIn("`notes/playbook.md`: provided to the `with` arm only, as a support file", text)
+        self.assertIn("`~/.claude/groundwork/INDEX.md`: a path outside", text)
+        plain = se.render_result(self.compare(AgentFake()), "2026-01-02")
+        self.assertNotIn("copied into the `with` arm's working folder only", plain)
+        self.assertIn("`notes/playbook.md`: relative; absent", plain)
+
+    def test_the_zero_sentence_names_the_kind(self):
+        text = se.render_result(self.compare(AgentFake(plain_text="pineapple")), "2026-01-02")
+        self.assertIn("A zero is a finding: the agent stays only", text)
+        self.assertNotIn("the skill stays", text)
+        skill = make_skill(self.tmp)
+        data = se.run_comparison(skill, se.load_cases(os.path.join(skill, "evals", "cases.toml")),
+                                 runner=Fake(plain_text="pineapple", tools=["Skill"]), base_dir=os.path.join(skill, "evals"),
+                                 work_root=self.work)
+        self.assertIn("A zero is a finding: the skill stays only", se.render_result(data, "2026-01-02"))
+
+
+class Home(SupportBase):
+    def test_each_arm_runs_with_its_own_empty_home_that_is_not_the_operators(self):
+        spy = Spy()
+        self.compare(spy)
+        homes = {s["arm"]: s["home"] for s in spy.seen}
+        self.assertEqual(len(homes), 2)
+        self.assertNotEqual(homes["with"], homes["without"])
+        for s in spy.seen:
+            self.assertNotEqual(s["home"], os.environ.get("HOME"))
+            self.assertEqual(s["home_files"], [])
+            self.assertTrue(s["home"].startswith(self.work))
+        self.assertFalse(os.path.exists(homes["with"]))  # removed with the temporary folder
+
+    def test_the_plan_the_result_and_the_skill_mode_say_so(self):
+        plan = se.build_plan(self.agent, se.load_cases(self.cases_path), model="haiku", repeat=1, max_turns=6,
+                             max_cost_run=0.05, max_cost_total=0.30, kind="agent", name="toyagent")
+        self.assertIn("empty", plan["environment"]["with"]["HOME"])
+        self.assertIn("empty", plan["environment"]["without"]["HOME"])
+        text = se.render_result(self.compare(AgentFake()), "2026-01-02")
+        self.assertIn("both arms run with `HOME` set to an empty temporary folder of their own", text)
+        spy = Fake()
+        skill = make_skill(self.tmp)
+        se.run_comparison(skill, se.load_cases(os.path.join(skill, "evals", "cases.toml")), runner=spy,
+                          base_dir=os.path.join(skill, "evals"), work_root=self.work)
+        homes = {c[2]["HOME"] for c in spy.calls if c[0][1:] != ["--version"]}
+        self.assertEqual(len(homes), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

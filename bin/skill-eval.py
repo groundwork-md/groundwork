@@ -49,7 +49,21 @@ lie under a `claude/` or `.claude/` folder's `agents`, `skills` or `commands`: t
 them. The run's `init` message lists the agents it saw, and the same arm check as for skills applies. The
 definition's `model:` and `effort:` lines are removed from the temporary copy, so both arms run on the
 model given here; the result file says so. The paths the definition names are listed in the result file
-and are not resolved: a relative one is absent from the working folder unless a case lists it in `files`.
+and are not resolved: a relative one is absent from the working folder unless a case lists it in `files`
+(both arms) or the case file lists it in `support` (the `with` arm only).
+
+Support files. The files the subject depends on are part of what is compared, like a skill's own folder.
+A case file names them once, at its top before the first `[[case]]`:
+
+    support = ["vault/technical/agent-playbooks/security-auditor.md"]
+
+They are copied, at the same relative path, into the working folder of the `with` arm only, before each
+run. The paths are relative to a root: the layer root in agent mode (the folder above `claude/`), the skill
+folder in skill mode, or `--support-root`. A path that is absolute, contains `..`, is a symbolic link, is
+not a file or leaves the root is a usage error. Nothing is copied beside the case file.
+
+Home. Both arms run with `HOME` set to an empty temporary folder of their own, so `~` is not the operator's
+home. Absolute paths into it are not isolated, and the result file says so.
 
 Exit status: 0 the comparison ran and was recorded, 1 it stopped early (a cap, a failed run, an
 arm that was not isolated), 2 usage error.
@@ -92,6 +106,7 @@ FLAG_BITS = {"i": re.I, "m": re.M, "s": re.S}
 OVERRIDE_KEYS = ("model", "effort")
 #: Folders under a `claude/` or `.claude/` folder that the command line loads from.
 LOADED_FOLDERS = ("agents", "skills", "commands")
+KIND_NAMES = {"skill": "skill", "agent": "agent"}
 
 
 class UsageError(Exception):
@@ -168,7 +183,13 @@ def named_paths(text: str) -> list[str]:
     return out
 
 
-def path_reach(path: str, cases: list["Case"]) -> str:
+def path_reach(path: str, cases: list["Case"], support: list[str] | tuple = ()) -> str:
+    if path in support:
+        return "provided to the `with` arm only, as a support file"
+    if "/" not in path and not path.startswith("~"):
+        same = [s for s in support if s.rsplit("/", 1)[-1] == path]
+        if same:
+            return f"provided to the `with` arm only, as support file `{same[0]}`"
     if any(path in c.files for c in cases):
         return "shipped as an input file by a case"
     if path.startswith(("~", "/")):
@@ -191,6 +212,15 @@ def default_cases_path(agent_file: str, name: str) -> str:
     if os.path.basename(folder) != "agents" or os.path.basename(os.path.dirname(folder)) != "claude":
         raise UsageError("the definition is not under claude/agents/, so there is no default case file; pass --cases")
     return os.path.join(os.path.dirname(os.path.dirname(folder)), "evals", "agents", name, "cases.toml")
+
+
+def layer_root(agent_file: str) -> str:
+    """The folder above `claude/agents/`: where an agent's support paths are relative to."""
+    folder = os.path.dirname(os.path.abspath(agent_file))
+    if os.path.basename(folder) != "agents" or os.path.basename(os.path.dirname(folder)) != "claude":
+        raise UsageError("the definition is not under claude/agents/, so there is no layer root for `support`; "
+                         "pass --support-root")
+    return os.path.dirname(os.path.dirname(folder))
 
 
 # ------------------------------------------------------------------------------- case file
@@ -291,6 +321,47 @@ def parse_cases(text: str, base_dir: str | None = None) -> list[Case]:
     return cases
 
 
+def parse_support(text: str) -> list[str]:
+    """The top-level `support = [...]` of a case file: relative paths, each once. Names only; see `check_support`."""
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise UsageError(f"case file is not valid TOML: {exc}") from None
+    for i, raw in enumerate(data.get("case") if isinstance(data.get("case"), list) else [], start=1):
+        if "support" in raw or any("support" in g for g in raw.get("grader", []) if isinstance(g, dict)):
+            raise UsageError(f"case {i}: support belongs at the top of the file, before the first [[case]], once for all")
+    support = data.get("support", [])
+    if not isinstance(support, list) or not all(isinstance(x, str) for x in support):
+        raise UsageError("support must be a list of paths")
+    for rel in support:
+        _relative(rel, "support")
+    if len(set(support)) != len(support):
+        raise UsageError("support lists a path twice")
+    return list(support)
+
+
+def check_support(support: list[str], root: str, cases: list[Case]) -> None:
+    """Every support path is a regular file under `root`: no symbolic link in it, nothing leaving the root,
+    and not also an input file of a case (both would be written to the same place)."""
+    real_root = os.path.realpath(root)
+    for rel in support:
+        check_not_loaded(rel, f"support path {rel!r}")
+        parts = rel.replace("\\", "/").split("/")
+        walked = root
+        for part in parts:
+            walked = os.path.join(walked, part)
+            if os.path.islink(walked):
+                raise UsageError(f"support {rel!r}: {part!r} is a symbolic link")
+        full = os.path.join(root, rel)
+        if not os.path.isfile(full):
+            raise UsageError(f"support {rel!r}: not a file under {root}")
+        if os.path.commonpath([real_root, os.path.realpath(full)]) != real_root:
+            raise UsageError(f"support {rel!r}: leaves the root")
+        for c in cases:
+            if rel in c.files:
+                raise UsageError(f"support {rel!r} is also an input file of case {c.id!r}: one file, one place")
+
+
 def load_cases(path: str) -> list[Case]:
     try:
         with open(path, encoding="utf-8") as fh:
@@ -332,7 +403,7 @@ def build_command(claude: str, request: str, model: str, max_turns: int, max_cos
 
 def build_plan(skill_dir: str, cases: list[Case], *, model: str, repeat: int, max_turns: int,
                max_cost_run: float, max_cost_total: float, claude: str = "claude", kind: str = "skill",
-               name: str | None = None) -> dict:
+               name: str | None = None, support: list[str] | tuple = ()) -> dict:
     runs = len(cases) * repeat * len(ARMS)
     agent = kind == "agent"
     name = name or os.path.basename(os.path.abspath(skill_dir))
@@ -341,13 +412,14 @@ def build_plan(skill_dir: str, cases: list[Case], *, model: str, repeat: int, ma
         with open(skill_dir, encoding="utf-8") as fh:
             text = fh.read()
         extra = {"removed": strip_overrides(text)[1],
-                 "named_paths": [(p, path_reach(p, cases)) for p in named_paths(text)]}
+                 "named_paths": [(p, path_reach(p, cases, support)) for p in named_paths(text)]}
     return {
         "kind": kind,
         "skill": name,
         "model": model,
         "repeat": repeat,
         "cases": [{"id": c.id, "graders": len(c.graders), "files": len(c.files)} for c in cases],
+        "support": list(support),
         "runs": runs,
         "max_turns_per_run": max_turns,
         "max_cost_per_run": max_cost_run,
@@ -358,11 +430,14 @@ def build_plan(skill_dir: str, cases: list[Case], *, model: str, repeat: int, ma
                      for arm in ARMS},
         "environment": {
             "with": {"CLAUDE_CONFIG_DIR": ("<temporary>/with/config  (holds only agents/" + name + ".md)") if agent
-                     else "<temporary>/with/config  (holds only skills/<skill>/)", **ARM_ENV},
-            "without": {"CLAUDE_CONFIG_DIR": "<temporary>/without/config  (empty)", **ARM_ENV},
+                     else "<temporary>/with/config  (holds only skills/<skill>/)", "HOME": "<temporary>/with/home  (empty)",
+                     **ARM_ENV},
+            "without": {"CLAUDE_CONFIG_DIR": "<temporary>/without/config  (empty)", "HOME": "<temporary>/without/home  (empty)",
+                        **ARM_ENV},
         },
         **extra,
-        "working_folder": "<temporary>/<arm>/work-<n>  (its own git repository: empty, plus the case's input files)",
+        "working_folder": "<temporary>/<arm>/work-<n>  (its own git repository: empty, plus the case's input files"
+                          + (" and, in the with arm only, the support files)" if support else ")"),
         "warnings": case_warnings(cases),
     }
 
@@ -381,6 +456,9 @@ def format_plan(plan: dict) -> str:
         lines.append("  the total cap is below the worst case: the comparison stops early when it is reached")
     for w in plan["warnings"]:
         lines.append(f"warning: {w}")
+    if plan.get("support"):
+        lines.append("support files (copied into the with arm's working folder only):")
+        lines += [f"  {s}" for s in plan["support"]]
     if plan.get("kind") == "agent":
         lines.append("removed from the temporary copy of the definition (so both arms run on the model above): "
                      + (", ".join(f"`{x}`" for x in plan["removed"]) or "nothing, it has no model or effort line"))
@@ -531,6 +609,7 @@ def prepare_arm(arm: str, skill_dir: str, root: str, credentials: str | None, ki
     this definition without its `model:` and `effort:` lines) for `with`."""
     config = os.path.join(root, arm, "config")
     os.makedirs(config)
+    os.makedirs(os.path.join(root, arm, "home"))  # the arm's HOME: empty, not the operator's
     if credentials and os.path.isfile(credentials):
         os.symlink(credentials, os.path.join(config, ".credentials.json"))  # a link: never copied
     if arm == "with" and kind == "agent":
@@ -556,7 +635,8 @@ def run_comparison(skill_dir: str, cases: list[Case], *, runner=subprocess_runne
                    claude: str = "claude", base_dir: str | None = None, work_root: str | None = None,
                    credentials: str | None = None, timeout: int = DEFAULT_TIMEOUT,
                    raw_dir: str | None = None, log=lambda s: None, kind: str = "skill",
-                   name: str | None = None) -> dict:
+                   name: str | None = None, support: list[str] | tuple = (),
+                   support_root: str | None = None) -> dict:
     """Run every case in both arms, caps enforced here. Returns the data the result file is built from.
 
     `kind` is `skill` (`skill_dir` is the folder) or `agent` (`skill_dir` is the definition file, `name` its name)."""
@@ -574,7 +654,7 @@ def run_comparison(skill_dir: str, cases: list[Case], *, runner=subprocess_runne
         removed = strip_overrides(text)[1]
         notes.append("removed from the temporary copy of the definition, so both arms run on the model above: "
                      + (", ".join(f"`{x}`" for x in removed) or "nothing, it has no model or effort line"))
-        paths = [(x, path_reach(x, cases)) for x in named_paths(text)]
+        paths = [(x, path_reach(x, cases, support)) for x in named_paths(text)]
     versions = runner([claude, "--version"], root, dict(os.environ), 30)
     try:
         configs = {arm: prepare_arm(arm, skill_dir, root, credentials, kind, name) for arm in ARMS}
@@ -596,12 +676,18 @@ def run_comparison(skill_dir: str, cases: list[Case], *, runner=subprocess_runne
                         dest = os.path.join(work, rel)
                         os.makedirs(os.path.dirname(dest), exist_ok=True)
                         shutil.copyfile(os.path.join(base_dir or ".", rel), dest)
+                    if arm == "with":  # part of the thing compared: the plain arm does not get them
+                        for rel in support:
+                            dest = os.path.join(work, rel)
+                            os.makedirs(os.path.dirname(dest), exist_ok=True)
+                            shutil.copyfile(os.path.join(support_root or ".", rel), dest)
                     before = snapshot(work)
                     argv = build_command(claude, case.request, model, max_turns, cap,
                                          name if agent and arm == "with" else None)
                     env = dict(os.environ)
                     env.update(ARM_ENV)
                     env["CLAUDE_CONFIG_DIR"] = configs[arm]
+                    env["HOME"] = os.path.join(root, arm, "home")
                     log(f"run {len(runs) + 1}: case {case.id} repeat {rep} arm {arm} (cost cap ${cap:.2f})")
                     out = runner(argv, work, env, timeout)
                     if raw_dir:
@@ -668,7 +754,7 @@ def run_comparison(skill_dir: str, cases: list[Case], *, runner=subprocess_runne
         "claude_version": (versions.stdout.strip().splitlines() or ["unknown"])[0] if versions.returncode == 0 else "unknown",
         "repeat": repeat, "max_turns": max_turns, "max_cost_run": max_cost_run,
         "max_cost_total": max_cost_total, "spent": round(spent, 4), "stopped": stopped,
-        "cases": [c.id for c in cases], "promises": {c.id: c.promise for c in cases},
+        "support": list(support), "cases": [c.id for c in cases], "promises": {c.id: c.promise for c in cases},
         "runs": runs, "notes": notes,
         "plain_arm_skills": sorted(seen_skills.get("without", [])) if "without" in seen_skills else None,
         "plain_arm_agents": sorted(seen_agents.get("without", [])) if "without" in seen_agents else None,
@@ -727,12 +813,17 @@ def render_result(data: dict, today: str) -> str:
          "- arms: `with` has exactly this skill in an empty temporary configuration directory; `without` has an "
          "empty one; same request, tools and input files"),
         "- both arms also set " + ", ".join(f"`{k}=1`" for k in ARM_ENV) + " and run in an empty folder that is its own git repository",
+        "- both arms run with `HOME` set to an empty temporary folder of their own, so `~` is not the operator's home; "
+        "an absolute path into it is not isolated by this tool",
         "- graders: pattern, file and tool checks only; no model as judge", "",
     ]
     for note in data["notes"]:
         lines.append(f"- {note}")
+    if data.get("support"):
+        lines.append("- support files, copied into the `with` arm's working folder only (the plain arm does not get them):")
+        lines += [f"  - `{s}`" for s in data["support"]]
     if agent:
-        lines.append("- paths the definition names, not resolved by this tool (what the `with` arm could read):")
+        lines.append("- paths the definition names; only support files are provided, nothing else is resolved by this tool:")
         lines += [f"  - `{p}`: {why}" for p, why in data["named_paths"]] or ["  - none"]
         lines.append("")
     if data.get("plain_arm_agents") is not None:
@@ -775,8 +866,9 @@ def render_result(data: dict, today: str) -> str:
                  f"{_diff(mean['with']['cost'], mean['without']['cost'], '.4f')} |")
     lines.append("")
     if all_zero:
-        lines += ["The difference in grade is zero (or nothing could be compared). A zero is a finding: the skill "
-                  "stays only for a reason written next to it, or it is retired.", ""]
+        kind = KIND_NAMES.get(data.get("kind"), "skill")
+        lines += ["The difference in grade is zero (or nothing could be compared). A zero is a finding: the "
+                  f"{kind} stays only for a reason written next to it, or it is retired.", ""]
     lines += ["## Per grader", ""]
     for case in data["cases"]:
         promise = data["promises"].get(case)
@@ -827,6 +919,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-cost-total", type=float, default=DEFAULT_MAX_COST_TOTAL, help="US-dollar cap for the whole comparison (default %(default)s)")
     p.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="seconds per run (default %(default)s)")
     p.add_argument("--claude", default="claude", help="the command line to run (default %(default)s)")
+    p.add_argument("--support-root", help="where the case file's `support` paths are relative to (default: the "
+                   "skill folder, or the layer root above claude/ for an agent definition)")
     p.add_argument("--work-root", help="where the temporary folders go (default: the system's)")
     p.add_argument("--raw-dir", help="keep each run's raw output here")
     p.add_argument("--dry-run", action="store_true", help="print the plan and the two commands; run and write nothing")
@@ -849,12 +943,18 @@ def main(argv: list[str] | None = None, runner=subprocess_runner, today: str | N
         else:
             cases_path = args.cases or os.path.join(skill, "evals", "cases.toml")
         cases = load_cases(cases_path)
+        with open(cases_path, encoding="utf-8") as fh:
+            support = parse_support(fh.read())
+        support_root = os.path.abspath(args.support_root) if args.support_root else None
+        if support:
+            support_root = support_root or (layer_root(skill) if kind == "agent" else skill)
+            check_support(support, support_root, cases)
     except UsageError as exc:
         print(f"skill-eval: {exc}", file=sys.stderr)
         return 2
     plan = build_plan(skill, cases, model=args.model, repeat=args.repeat, max_turns=args.max_turns,
                       max_cost_run=args.max_cost_run, max_cost_total=args.max_cost_total, claude=args.claude,
-                      kind=kind, name=name)
+                      kind=kind, name=name, support=support)
     print(format_plan(plan))
     if args.dry_run:
         print("\ndry run: nothing was run and nothing was written")
@@ -865,7 +965,8 @@ def main(argv: list[str] | None = None, runner=subprocess_runner, today: str | N
                           max_cost_total=args.max_cost_total, claude=args.claude,
                           base_dir=os.path.dirname(os.path.abspath(cases_path)), work_root=args.work_root,
                           credentials=os.path.join(config_home, ".credentials.json"), timeout=args.timeout,
-                          raw_dir=args.raw_dir, log=lambda s: print(s, flush=True), kind=kind, name=name)
+                          raw_dir=args.raw_dir, log=lambda s: print(s, flush=True), kind=kind, name=name,
+                          support=support, support_root=support_root)
     day = today or datetime.date.today().isoformat()
     results = os.path.join(os.path.dirname(os.path.abspath(cases_path)), "results") if kind == "agent" else None
     path = write_result(skill, args.model, day, render_result(data, day), results)

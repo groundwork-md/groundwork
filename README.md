@@ -169,7 +169,10 @@ folder's `agents`, `skills` or `commands`, which the command line loads): a requ
 input files and cheap graders (a pattern that must or must not match, a file that must or must
 not be written, a tool that must or must not be called; no model as judge). For an agent, the
 `model:` and `effort:` lines are removed from the temporary copy so both arms run on the chosen
-model, and the result lists the paths the definition names, which the tool does not resolve. Caps
+model, and the result lists the paths the definition names, which the tool does not resolve unless
+the case file lists them in a top-level `support = [...]`: those files, relative to the layer root (or
+the skill folder, or `--support-root`), are copied into the `with` arm's working folder only. Both
+arms run with `HOME` set to an empty temporary folder. Caps
 on turns and cost per run and for the whole comparison are set before the run and printed;
 `--dry-run` prints them and the two commands and runs nothing. `--repeat N` is for the recorded
 comparison. The result is written to `evals/results/<date>-<model>.md` beside the cases, also
