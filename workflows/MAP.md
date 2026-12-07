@@ -18,7 +18,7 @@ The concrete *how* for a recurring kind of work — read the whole file before d
 
 - [Content calendar: a few pillars, one source piece per cycle, derived posts, a posting log and a review](business/content-calendar.md)
 - [Customer interviews: three hypotheses, past behaviour only, a commitment test, and no pattern before five](business/customer-interviews.md)
-- [Launch: a readiness gate, three kinds of channel, staged release, and the week after](business/launch.md)
+- [Launch: a readiness gate, three kinds of channel, staged release, the week after, and what pays for it](business/launch.md)
 - [Selling a service: build the offer first, then six documents from enquiry to paid invoice](business/sell-a-service.md)
 - [Support and feedback: one inbox, a tagged log, and a regular review that turns what users say into issues, copy and decisions](business/support-and-feedback.md)
 
