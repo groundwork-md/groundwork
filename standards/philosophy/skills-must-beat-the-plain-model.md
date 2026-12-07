@@ -11,7 +11,9 @@ skill that has not changed. The comparison runs on a small model, where it costs
 skill's rules show most; `bin/skill-eval.py` runs it. For an agent definition it takes the
 definition file: the plain arm has no agent, the other arm is started as that agent with the
 definition's `model:` and `effort:` lines removed so both arms run on the same model, and the
-files the definition points at are not provided unless a case ships them.
+files the definition points at are provided only when the case file lists them as `support`:
+they are copied into that arm alone, and a comparison without them tests the definition without
+the thing it points at. Both arms run with an empty home folder, not the operator's.
 
 **Why:** a careful skill and a useful one read the same. A published comparison of one skill pack
 against the plain model found that on a current large model most of its cases scored the same with
@@ -38,6 +40,8 @@ improvement and been paid for on every run.
    set before the run (`[[automated-runs-have-a-measured-budget]]`).
 5. **Iterate cheaply.** While a case or grader is being written, run one arm once. The full
    comparison, both arms with repeated runs, only when the result is to be recorded.
+   A case the plain arm passes on the first try is a finding about the case; it is recorded as
+   it is, and a case is never changed because the arm with the skill lost.
 6. **Measure the cost of each arm:** turns and tokens or money per run.
 7. **Record the result even when the difference is zero,** dated, with the model and version, beside
    the skill. A zero is a finding: the skill then stays only for a reason written next to it (it
