@@ -1220,6 +1220,21 @@ What is here.
         self.assertNotIn("Map — notes", self.generated("alpha").split("# notes/alpha", 1)[1])
         self.assertEqual(self.generated("alpha").count("](../MAP.md)"), 1)   # only the way up
 
+    def test_a_generated_map_under_the_sensitive_directory_needs_no_sensitivity_field(self):
+        write(os.path.join(self.layer, "groundwork-layer.toml"),
+              'schema = 1\nname = "x"\nnote_dirs = ["vault"]\nentry_file = "CLAUDE.md"\n'
+              '[map.vault]\nheading = "V"\npurpose = "p"\nsplit = true\n')
+        write(os.path.join(self.layer, "vault", "companies", "one", "n.md"),
+              '---\ntitle: "N"\ntype: "d"\ncategory: "c"\nsensitivity: "internal"\n---\n\nx\n')
+        self.ok(self.map())
+        self.assertTrue(os.path.exists(os.path.join(self.layer, "vault", "companies", "one", "MAP.md")))
+        done = run(["frontmatter"], layer=self.layer)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        # a hand-written note of the same name still has to declare it
+        write(os.path.join(self.layer, "vault", "companies", "one", "MAP.md"),
+              '---\ntitle: "N"\ntype: "d"\ncategory: "c"\n---\n\nmine\n')
+        self.assertEqual(run(["frontmatter"], layer=self.layer).returncode, 1)
+
     def test_the_scaffold_documents_split(self):
         self.assertIn("split = true", gwk.LAYER_TOML)
 

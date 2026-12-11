@@ -640,7 +640,9 @@ def cmd_frontmatter(_args) -> int:
         # was advertised as greppable, but only one note in the tree actually carried the field
         # while the note holding five public IPs and four order numbers carried none. A convention
         # nothing enforces is a label, not a guardrail.
-        if rel(path).startswith(SENSITIVE_DIR) and not fm.get("sensitivity"):
+        # A generated map lists titles and carries no data of its own, so it has nothing to declare.
+        generated = os.path.basename(path) == MAP_NAME and is_generated_map(read(path))
+        if rel(path).startswith(SENSITIVE_DIR) and not fm.get("sensitivity") and not generated:
             problems.append(f"{rel(path)}: under {SENSITIVE_DIR} but has no 'sensitivity' field")
     return report(f"frontmatter ({len(notes())} notes)", problems, warnings)
 
