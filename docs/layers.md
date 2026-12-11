@@ -157,7 +157,7 @@ lists and cannot catch a leak written in prose.
 | `entry_file`, `entry_max_words` | the router loaded into every session, and its word budget |
 | `assembled` | `true` on exactly one layer per stack: the one that owns `~/.claude` |
 | `commit_reference` | `"issue"` (a trailing `(#N)` is required) or `"none"`; the default is `"issue"`. `GWK_COMMIT_REFERENCE` in the environment overrides it. |
-| `[map.<dir>]` | `heading` and `purpose` of each directory's generated `MAP.md` |
+| `[map.<dir>]` | `heading` and `purpose` of each directory's generated `MAP.md`. Optional `split = true`: the directory's map becomes a locator with one line per folder, and every folder that directly holds a note gets a generated `MAP.md` of its own. Off by default; switch it on once a single map is too long to read in one go. |
 | `[confidential]` | opt-in: a local model, a local value store and a guard so an agent can work with confidential documents without seeing a value; keys in [`workflows/confidential/README.md`](../workflows/confidential/README.md). Absent or `enabled = false`, nothing changes. |
 | `[publishable]` | `domains`, `emails` and `repo_stems` this layer must never leak into a layer beneath it |
 
