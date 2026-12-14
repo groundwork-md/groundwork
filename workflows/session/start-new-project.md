@@ -99,6 +99,38 @@ Work through each of these with the maintainer directly — nothing here gets as
 - **Tech stack.** Start from `standards/tech/` defaults (a language toolchain, a hosting provider, etc.) where they actually apply, but the stack as a whole — languages, frameworks, hosting, major dependencies — is a real per-project decision, not a rubber stamp. Record real choices as ADRs once decided.
 - **Design direction, copy and positioning.** For a project with a public face, run `new-brand-identity.md` (`/new-brand-identity`): positioning and offer, then palette, logo, type, an optional mascot and motion, then the full copy, each decided from rendered options and recorded. `standards/philosophy/design-aesthetic-clean-simple.md` is the baseline taste and your layer's `standards/marketing/` the baseline stance for copy; neither is inherited wholesale (commonly N/A for internal tooling).
 
+### 1c. Products with screens: prototype and mark, before the backlog
+
+Applies to any product a person uses through screens, once the spec's interface layer
+(`workflows/session/templates/spec-format/format.md`, "The interface layer") is drafted and the brand
+identity is decided. It runs again whenever a new area of screens is added. **No screen is put into
+the backlog before its area has a marked prototype.**
+
+A spec carries rules well and pictures badly, and an owner's picture of a product is mostly pictures.
+Asking the owner to describe it in more text does not close that gap; showing them something they can
+click, and asking them to judge each guess in it, does. In the case that led to this step, a spec
+complete in every other part produced an app its owner did not recognise, and a prototype built from
+the same spec plus a few sentences of the owner's own words was recognised at once.
+
+1. **One agent builds the prototype**, holding the whole interface layer, the brand tokens and the
+   owner's words on the area, quoted rather than paraphrased. It is one self-contained HTML page:
+   the project's tokens and icons, real copy in the product's language, demo data marked as demo,
+   every screen of the area reachable, and every act completing and changing the demo state. Start
+   from `workflows/session/templates/prototype/`.
+2. **The prototype lists its own guesses.** A panel beside it shows the screen in view (ID, kind,
+   which bars show) and an assumption list: every choice the agent made that the spec, the
+   references and the owner's words did not settle, each with an `ASM` ID, a link that opens the
+   screen it concerns and, where it conflicts with a requirement, that requirement's ID. A guess not
+   on the list cannot be marked, so the list errs towards too many.
+3. **The owner clicks through and marks every assumption** fits, partly or wrong, with a note on
+   each that is not a fit, and copies the marked table back.
+4. **The marks go into the spec.** A fit becomes a line of the screen's contract; a partial or wrong
+   one becomes the corrected line; a conflict with a requirement becomes a decision either way, made
+   on the two rendered states the interface layer asks for.
+5. **Repeat until no assumption is marked wrong.** The accepted prototype and its marked list stay
+   in `05-interface/prototype/` as the acceptance reference: each screen issue in step 3 cites its
+   `SCR` ID and is done when a screenshot of the build matches that screen of the prototype.
+
 ## 2. Repo bootstrap
 
 For each repo the project turns out to need: the local-first bootstrap per `workflows/repo-workflow/bootstrap.md` — no remote unless a specific one is genuinely justified later, `production` and `development` branches, and the tracker set up through its adapter (`workflows/repo-workflow/adapters/github-issues.md`). A monorepo is one bootstrap; a multi-repo project is the same bootstrap repeated once per repo, sharing the decisions already resolved in step 1. For a venture-weight project, this is also the point where the finished spec sheet gets copied into the new repo per step 1a above.

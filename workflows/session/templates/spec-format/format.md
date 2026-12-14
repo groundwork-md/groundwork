@@ -20,6 +20,11 @@ spec/
   contracts/<name>.md    interfaces that outlive an implementation
   operations/<name>.md   compliance, release, migration
   decisions/<id>.md      one decision per file, with its cost if wrong
+  05-interface/          WHAT A PERSON SEES: products with screens only
+    navigation.json      every screen, its kind, its entries and exits, where the shell's bars show
+    screens.md           one contract per screen, grouped by area
+    references.md        the named products whose patterns an area follows
+    prototype/           the clickable prototype and its marked assumption list
 ```
 
 **No file exceeds ~300 lines.** When one does, it is describing more than one thing and splits. The
@@ -36,6 +41,8 @@ limit is not aesthetic: a file that cannot be loaded alongside the work it gover
 | `FAIL` | a named failure mode and the required response |
 | `INV` | an invariant that must hold at all times |
 | `DEC` | a decision, with alternatives and cost if wrong |
+| `SCR` | a screen, in `05-interface/` |
+| `ASM` | an assumption a prototype made, as the owner marked it |
 
 **Identifiers are permanent.** A withdrawn requirement is marked withdrawn and keeps its number;
 renumbering breaks every ticket, commit and test that cited it.
@@ -141,6 +148,10 @@ Goal:  take responsibility for verifying work someone else did
 Fails when: no reviewer is named → FAIL-002
 ```
 
+**In a product with screens, every step names the screen it happens on**, as `(on UI-SCR-012)`, and a
+step that moves to another screen names that one too. A step with no screen is unfinished: it is
+exactly the gap a build agent fills with a guess.
+
 ### 5. Requirements — EARS form
 
 Five patterns. The keyword makes the requirement's kind visible at a glance, and each maps to a
@@ -167,12 +178,51 @@ one becomes a test. Anything that can be refused belongs here rather than being 
 What is genuinely undecided, and what it blocks. An empty section is a claim that nothing is open,
 which is usually false and always worth noticing.
 
+## The interface layer: products with screens
+
+**Why it exists.** A spec complete in every part above still produced an app whose shell, navigation
+and main areas looked nothing like what its owner meant. The journeys named screens without saying
+where each is entered, where back leads or what it shows. The requirements said what must not appear
+and nothing said what should. Build agents filled every gap with a guess, and their work counted as
+done when the checks passed. The owner's picture reached the build only once a clickable prototype
+was put in front of them, and that prototype was built from the same spec plus the owner's own words
+in a few sentences. The layer below holds what those sentences carried.
+
+It has four parts, each an enumeration first, like a domain's diagrams:
+
+1. **The navigation model**, `navigation.json`. Every screen with its ID, name and **kind**, from a
+   closed list the project defines (for a phone app, for example: start, tab root, hub, pushed screen,
+   flow, sheet). Each screen lists its entries and exits, and which of the shell's bars it shows. A
+   handful of rules follow the kinds: where the tab bar shows, how a flow ends, how many sheets may
+   be open. A statechart drawn from it is how a person reads it; the JSON is what a route test checks
+   the app against.
+2. **The screen contracts**, `screens.md`. Per screen: its job in one sentence, what it shows in
+   order, every control with its target (a screen ID or an act), its states (empty, loading, failed,
+   feature closed), the use-case steps it serves and the reference it follows.
+3. **The references**, `references.md`. Per area, one to three named products and exactly what to
+   take from each: "the token list works like a market-data site: one row per asset, price and change,
+   a tap opens the asset". Naming a product is the cheapest way to carry a visual intent in text. A
+   requirement that departs from a reference says so.
+4. **The prototype and its marks**, `prototype/`. A clickable prototype of every area, and the list
+   of assumptions it made, each marked by the owner. How it is built and marked:
+   `workflows/session/start-new-project.md` step 1c. Once accepted, **the prototype is the acceptance
+   reference for the build**, ahead of any prose about how a screen looks.
+
+**A rule that takes something off a screen is rendered before it is accepted.** A requirement that
+removes or limits what a screen shows or does (a legal reading, a security rule, a brand rule) goes
+to the owner as two states of the prototype, with and without it, and its decision records what the
+screen loses. A rule accepted in text alone is an open question. In the case above, such rules cut
+the product's main area to a fraction of what its owner wanted, each accepted line by line in text,
+and the loss was first seen in the finished build.
+
 ## Traceability, both directions
 
 - Every ticket cites the spec IDs it implements.
 - Every requirement reaches at least one ticket, or is explicitly deferred.
 - A requirement with no ticket and no deferral is unimplemented and invisible — the condition this
   is designed to make impossible.
+- In a product with screens, every screen reaches a ticket, and a ticket that builds a screen is
+  accepted against that screen of the prototype, with a screenshot of the build beside it.
 
 ## How an agent uses this
 
@@ -181,5 +231,8 @@ which is usually false and always worth noticing.
 3. Load `01-actors.md` and `03-glossary.md` when the work touches people or vocabulary.
 4. Read the domain's **state machine and ER diagrams** before its requirements. They carry the
    cardinality and the transitions in a form that is faster to check work against than prose.
+5. For work on a screen, load its entry in `05-interface/navigation.json`, its contract and its
+   area's references, and open the prototype at that screen. Where the prose and the prototype
+   disagree, stop and ask; do not pick one.
 
 Never load the whole tree. If a task seems to need it, the task is too large and splits first.

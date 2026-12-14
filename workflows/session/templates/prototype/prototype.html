@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Prototype: [area]</title>
+<style>
+/* Replace this block with the project's generated token CSS. Names follow the usual roles. */
+:root{
+  --color-ground:#EEEFF2;--color-surface:#E2E4E8;--color-hairline:#E2E4E8;--color-ink:#16181D;--color-muted:#5A5F6B;
+  --color-accent:#1F4FA8;--color-on-accent:#FFFFFF;--color-tint:#E2EBFB;--color-positive:#0B6B3A;--color-negative:#A3262F;
+  --color-warning:#7A4F00;--color-raised:#F8F9FA;--color-bezel:#0E1012;
+  --radius-medium:16px;--font-sans:system-ui,sans-serif;--font-serif:Georgia,serif;--font-mono:ui-monospace,monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:var(--font-sans);background:#C9CCD2;color:var(--color-ink);min-height:100vh;display:flex;flex-wrap:wrap;gap:32px;align-items:flex-start;justify-content:center;padding:24px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+input{font:inherit;color:inherit}
+.stage{position:sticky;top:24px;flex:none}
+.phone{width:390px;height:844px;border-radius:56px;background:var(--color-bezel);padding:10px;transform-origin:top left}
+.screen{position:relative;width:370px;height:824px;border-radius:46px;overflow:hidden;background:var(--color-ground)}
+.layer{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--color-ground)}
+.content{flex:1;overflow-y:auto;padding:50px 0 24px;scrollbar-width:none}
+.has-tabs .content{padding-bottom:100px}.has-sticky .content{padding-bottom:120px}
+.tabbar{position:absolute;left:0;right:0;bottom:0;height:84px;background:var(--color-raised);border-top:1px solid var(--color-hairline);display:flex;padding:10px 4px 0}
+.tabbar button{flex:1;font-size:12px;font-weight:600;color:var(--color-muted)}
+.tabbar button.on{color:var(--color-accent)}
+.roothdr{display:flex;justify-content:space-between;padding:8px 16px}
+.roundbtn{width:36px;height:36px;border-radius:18px;background:var(--color-surface)}
+.roottitle{font-family:var(--font-serif);font-size:34px;font-weight:400;padding:4px 16px 12px}
+.navbar{display:grid;grid-template-columns:44px 1fr 44px;align-items:center;height:44px;padding:0 8px}
+.navbar h2{font-size:17px;text-align:center}
+.iconbtn{width:44px;height:44px;font-size:22px}
+.sec{padding:0 16px;margin-top:20px}
+.sec h3{font-size:17px;margin:0 4px 8px}
+.group{background:var(--color-raised);border-radius:var(--radius-medium);overflow:hidden}
+.row{display:flex;align-items:center;gap:12px;padding:12px 16px;min-height:56px;width:100%;text-align:left;border-top:1px solid var(--color-hairline)}
+.row:first-child{border-top:0}
+.row .main{flex:1}.row .t{font-weight:600}.row .s{font-size:13px;color:var(--color-muted)}
+.note{font-size:13px;color:var(--color-muted);padding:8px 20px;line-height:1.4}
+.btn{height:52px;border-radius:26px;font-weight:600;width:100%}
+.btn.primary{background:var(--color-accent);color:var(--color-on-accent)}.btn.primary:disabled{opacity:.35}
+.sticky{position:absolute;left:0;right:0;bottom:0;padding:12px 16px 34px;background:linear-gradient(transparent,var(--color-ground) 24%)}
+.flow{z-index:10;animation:up 280ms cubic-bezier(.2,0,0,1)}
+@keyframes up{from{transform:translateY(100%)}}
+.flowtitle{font-family:var(--font-serif);font-size:30px;font-weight:400;padding:8px 20px}
+.amount input{border:0;background:none;outline:none;font-family:var(--font-serif);font-size:56px;width:100%;padding:16px 20px}
+.dim{position:absolute;inset:0;background:rgba(14,16,18,.42);z-index:20}
+.sheet{position:absolute;left:0;right:0;bottom:0;max-height:86%;background:var(--color-raised);border-radius:24px 24px 0 0;z-index:21;display:flex;flex-direction:column;animation:up 280ms}
+.sheet .grab{width:36px;height:5px;border-radius:3px;background:#C3C7CE;margin:8px auto 0}
+.sheet .sh{display:grid;grid-template-columns:44px 1fr 44px;align-items:center;padding:4px 8px}.sheet .sh h2{text-align:center;font-size:17px}
+.sheet .sb{overflow-y:auto;padding:4px 16px}.sheet .sf{padding:12px 16px 34px}
+.toast{position:absolute;left:16px;right:16px;bottom:100px;background:var(--color-ink);color:var(--color-ground);border-radius:14px;padding:12px 16px;font-size:14px;z-index:30}
+/* Review panel */
+.panel{width:520px;max-width:100%;flex:none;font-size:14px;line-height:1.45;background:#F8F9FA;border-radius:16px;padding:20px 22px;max-height:calc(100vh - 48px);overflow:auto;position:sticky;top:24px}
+.panel h1{font-family:var(--font-serif);font-weight:400;font-size:26px}
+.panel h4{font-family:var(--font-mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--color-muted);margin:18px 0 8px;font-weight:500}
+.where{background:var(--color-ground);border-radius:12px;padding:12px 14px;font-family:var(--font-mono);font-size:12px;line-height:1.6}
+.tag{padding:0 6px;border-radius:4px;background:var(--color-surface)}
+.as{border-top:1px solid var(--color-hairline);padding:10px 0}
+.as .h{display:flex;gap:8px}.as .id{font-family:var(--font-mono);font-size:12px;color:var(--color-muted);width:48px;flex:none}
+.as .conf{color:var(--color-negative);font-size:12px}
+.as .ctl{display:flex;gap:6px;margin:6px 0 0 56px}
+.as .ctl button{font-size:12px;padding:3px 9px;border-radius:12px;border:1px solid #CDD0D6;background:#fff}
+.as .ctl button.on{background:var(--color-ink);color:#fff}
+.as .ctl .show{border:0;background:none;color:var(--color-accent);font-weight:600}
+.as textarea{display:block;width:calc(100% - 56px);margin:6px 0 0 56px;font:inherit;font-size:13px;border:1px solid #CDD0D6;border-radius:8px;padding:6px 8px}
+.export button{margin-top:14px;font-weight:600;padding:8px 14px;border-radius:18px;background:var(--color-accent);color:var(--color-on-accent)}
+#out{width:100%;min-height:120px;margin-top:10px;font-family:var(--font-mono);font-size:11px;display:none}
+@media (max-width:980px){.stage,.panel{position:static;max-height:none}}
+</style>
+</head>
+<body>
+<div class="stage" id="stage"><div class="phone" id="phone"><div class="screen" id="screen"></div></div></div>
+<aside class="panel" id="panel"></aside>
+<script>
+"use strict";
+// How to use: replace the tokens above, TABS, SCREENS, FLOWS, SHEETS and AS. Keep the router,
+// render() and the panel as they are. Avoid global names the browser owns (top, name, status).
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const arg = (o) => esc(JSON.stringify(o));
+
+// ---------- demo data (marked as demo in the UI) ----------
+const DB = { items: [{ id: 1, name: "First item", n: 3 }, { id: 2, name: "Second item", n: 0 }] };
+
+// ---------- router: tab stacks, one flow above the tabs, one sheet above that ----------
+const TABS = [{ k: "home", label: "Home", root: "SCR-001" }, { k: "list", label: "List", root: "SCR-002" }];
+const S = { tab: "home", stacks: {}, flow: null, sheet: null, toast: null };
+TABS.forEach((t) => (S.stacks[t.k] = [{ id: t.root, p: {} }]));
+const cur = () => S.stacks[S.tab][S.stacks[S.tab].length - 1];
+function go(id, p = {}) { S.stacks[S.tab].push({ id, p }); render(true); }
+function back() { if (S.stacks[S.tab].length > 1) S.stacks[S.tab].pop(); render(true); }
+function tab(k) { if (S.tab === k) S.stacks[k] = S.stacks[k].slice(0, 1); S.tab = k; render(true); }
+function flow(id, p = {}) { S.flow = { id, p, step: 0, d: {} }; render(true); }
+function step(n) { S.flow.step = n; render(true); }
+function closeFlow() { S.flow = null; S.sheet = null; render(true); }
+function sheet(id, p = {}) { S.sheet = { id, p }; render(); }
+function closeSheet() { S.sheet = null; render(); }
+function toast(m) { S.toast = m; render(); setTimeout(() => { S.toast = null; render(); }, 1800); }
+
+const rootHeader = (t) => `<div class="roothdr"><button class="roundbtn" onclick="go('SCR-010')" aria-label="Profile"></button><span></span></div><h1 class="roottitle">${t}</h1>`;
+const navbar = (t) => `<div class="navbar"><button class="iconbtn" onclick="back()" aria-label="Back">‹</button><h2>${t}</h2><span></span></div>`;
+
+// ---------- screens: kind is one of the project's closed list; tab and hub show the tab bar ----------
+const SCREENS = {
+  "SCR-001": { name: "Home", kind: "tab", render: () => `${rootHeader("Home")}<div class="sec"><div class="group"><button class="row" onclick="flow('add')"><div class="main"><div class="t">Add something</div><div class="s">opens a flow above the tabs</div></div></button></div></div>` },
+  "SCR-002": { name: "List", kind: "tab", render: () => `${rootHeader("List")}<div class="sec"><div class="group">${DB.items.map((i) => `<button class="row" onclick="go('SCR-003',${arg({ id: i.id })})"><div class="main"><div class="t">${i.name}</div><div class="s">${i.n} entries · demo</div></div>›</button>`).join("")}</div></div>` },
+  "SCR-003": { name: "Detail", kind: "stack", sticky: true, render: (p) => { const i = DB.items.find((x) => x.id === p.id); return `${navbar(i.name)}<p class="note">A pushed screen: back arrow, no tab bar.</p><div class="sticky"><button class="btn primary" onclick="flow('add',${arg({ id: i.id })})">Add to this</button></div>`; } },
+  "SCR-010": { name: "Profile", kind: "hub", render: () => `${navbar("Profile")}<p class="note">A hub: back arrow, tab bar kept.</p>` },
+};
+const FLOWS = {
+  add: { name: "Add", scr: "SCR-020", steps: [
+    (f) => ({ title: "How many?", body: `<div class="amount"><input inputmode="decimal" placeholder="0" value="${esc(f.d.n || "")}" oninput="S.flow.d.n=this.value;keep(this)"></div>`, ok: +f.d.n > 0 }),
+    (f) => ({ title: "Check", body: `<p class="note">You add ${esc(f.d.n)}.</p>`, ok: true, cta: "Confirm", act: "sheet('SCR-030')" }),
+    (f) => ({ done: true, title: "Done", body: `<p class="note">Fertig returns to the screen that opened the flow.</p>`, ok: true, cta: "Done", act: "closeFlow()" })] },
+};
+const SHEETS = {
+  "SCR-030": { name: "Confirm", render: () => ({ title: "Confirm", body: `<p class="note">One sheet at a time, over the flow.</p>`, cta: "Confirm", act: "S.sheet=null;S.flow.step++;render(true)" }) },
+};
+
+// ---------- render ----------
+let lastKey = "", keepFocus = null;
+function keep(el) { keepFocus = { pos: el.selectionStart }; render(); }
+function render(reset) {
+  const scr = $("#screen"), oldScroll = scr.querySelector(".layer.active .content")?.scrollTop || 0;
+  const key = S.flow ? S.flow.id + S.flow.step : S.tab + S.stacks[S.tab].length;
+  const t = cur(), sc = SCREENS[t.id], bar = sc.kind === "tab" || sc.kind === "hub";
+  let h = `<div class="layer ${S.flow ? "" : "active"} ${bar ? "has-tabs" : ""} ${sc.sticky ? "has-sticky" : ""}"><div class="content">${sc.render(t.p)}</div>`;
+  if (bar) h += `<nav class="tabbar">${TABS.map((x) => `<button class="${S.tab === x.k ? "on" : ""}" onclick="tab('${x.k}')">${x.label}</button>`).join("")}</nav>`;
+  h += `</div>`;
+  if (S.flow) {
+    const F = FLOWS[S.flow.id], st = F.steps[S.flow.step](S.flow);
+    const lead = S.flow.step === 0 || st.done ? `<button class="iconbtn" onclick="closeFlow()" aria-label="Close">×</button>` : `<button class="iconbtn" onclick="step(${S.flow.step - 1})" aria-label="Back">‹</button>`;
+    h += `<div class="layer flow active has-sticky" ${reset ? "" : 'style="animation:none"'}><div class="content"><div class="navbar">${lead}</div><h1 class="flowtitle">${st.title}</h1>${st.body}</div><div class="sticky"><button class="btn primary" ${st.ok ? "" : "disabled"} onclick="${esc(st.act || `step(${S.flow.step + 1})`)}">${st.cta || "Next"}</button></div></div>`;
+  }
+  if (S.sheet) { const sh = SHEETS[S.sheet.id].render(S.sheet.p); h += `<div class="dim" onclick="closeSheet()"></div><div class="sheet"><div class="grab"></div><div class="sh"><span></span><h2>${sh.title}</h2><button class="iconbtn" onclick="closeSheet()">×</button></div><div class="sb">${sh.body}</div><div class="sf"><button class="btn primary" onclick="${esc(sh.act)}">${sh.cta}</button></div></div>`; }
+  if (S.toast) h += `<div class="toast">${esc(S.toast)}</div>`;
+  scr.innerHTML = h;
+  if (key === lastKey && !reset) { const c = scr.querySelector(".layer.active .content"); if (c) c.scrollTop = oldScroll; }
+  lastKey = key;
+  if (keepFocus) { const el = scr.querySelector(".amount input"); if (el) { el.focus(); el.setSelectionRange(keepFocus.pos, keepFocus.pos); } keepFocus = null; }
+  renderPanel();
+}
+
+// ---------- review panel: every guess the prototype made, for the owner to mark ----------
+// [id, the assumption in one or two sentences, where to show it, the requirement it conflicts with or ""]
+const AS = [
+  ["ASM-001", "Two tabs, Home and List; the tab bar shows on tab roots and hubs only.", { tab: "list", stack: [["SCR-003", { id: 1 }]] }, ""],
+  ["ASM-002", "Adding runs as a flow above the tabs and confirms in a sheet.", { tab: "home", stack: [], flow: ["add", {}] }, ""],
+];
+const LS = (() => { try { const s = window.localStorage; s.getItem("x"); return s; } catch { return { getItem: () => null, setItem: () => {} }; } })();
+const KEY = "prototype-marks-" + document.title, store = JSON.parse(LS.getItem(KEY) || "{}");
+function markA(id, m) { store[id] = { ...(store[id] || {}), m: store[id]?.m === m ? null : m }; LS.setItem(KEY, JSON.stringify(store)); renderPanel(); }
+function noteA(id, v) { store[id] = { ...(store[id] || {}), n: v }; LS.setItem(KEY, JSON.stringify(store)); }
+function showA(i) { const a = AS[i][2]; S.flow = null; S.sheet = null; S.tab = a.tab; S.stacks[a.tab] = [{ id: TABS.find((x) => x.k === a.tab).root, p: {} }, ...a.stack.map(([id, p]) => ({ id, p: p || {} }))]; if (a.flow) S.flow = { id: a.flow[0], p: a.flow[1], step: 0, d: {} }; render(true); }
+function exportMd() { const o = $("#out"); o.style.display = "block"; o.value = ["| id | mark | assumption | note |", "|---|---|---|---|", ...AS.map(([id, t]) => `| ${id} | ${store[id]?.m || "—"} | ${t.replace(/\|/g, "/")} | ${(store[id]?.n || "").replace(/[|\n]/g, " ")} |`)].join("\n"); o.select(); navigator.clipboard?.writeText(o.value).catch(() => {}); }
+function renderPanel() {
+  const t = cur(), sc = SCREENS[t.id];
+  const w = S.sheet ? [S.sheet.id, SHEETS[S.sheet.id].name, "sheet", false] : S.flow ? [FLOWS[S.flow.id].scr, FLOWS[S.flow.id].name + " · step " + (S.flow.step + 1), "flow", false] : [t.id, sc.name, sc.kind, sc.kind === "tab" || sc.kind === "hub"];
+  const n = { fits: 0, partly: 0, wrong: 0 }; AS.forEach(([id]) => store[id]?.m && n[store[id].m]++);
+  const fid = document.activeElement?.dataset?.a, fpos = document.activeElement?.selectionStart;
+  $("#panel").innerHTML = `<h1>[Area]: prototype for marking</h1>
+  <h4>Where you are</h4><div class="where"><b>${w[0]} · ${esc(w[1])}</b><br>kind <span class="tag">${w[2]}</span> tab bar <span class="tag">${w[3] ? "shown" : "hidden"}</span><br>path ${S.stacks[S.tab].map((x) => x.id).join(" → ")}</div>
+  <h4>Assumptions · ${AS.length} · fits ${n.fits} · partly ${n.partly} · wrong ${n.wrong}</h4>
+  ${AS.map(([id, txt, , conf], i) => { const m = store[id]?.m; return `<div class="as"><div class="h"><span class="id">${id}</span><div>${esc(txt)}${conf ? `<div class="conf">Conflicts with ${esc(conf)}</div>` : ""}</div></div><div class="ctl">${["fits", "partly", "wrong"].map((k) => `<button class="${m === k ? "on" : ""}" onclick="markA('${id}','${k}')">${k}</button>`).join("")}<button class="show" onclick="showA(${i})">show →</button></div>${m && m !== "fits" ? `<textarea data-a="${id}" placeholder="What should it be?" oninput="noteA('${id}',this.value)">${esc(store[id]?.n || "")}</textarea>` : ""}</div>`; }).join("")}
+  <div class="export"><button onclick="exportMd()">Copy marks as a table</button></div><textarea id="out" readonly></textarea>`;
+  if (fid) { const el = document.querySelector(`textarea[data-a="${fid}"]`); if (el) { el.focus(); el.setSelectionRange(fpos, fpos); } }
+}
+function fit() { const s = Math.min(1, (innerHeight - 48) / 844, (innerWidth - 48) / 390); $("#phone").style.transform = `scale(${s})`; $("#stage").style.width = 390 * s + "px"; $("#stage").style.height = 844 * s + "px"; }
+addEventListener("resize", fit); fit(); render(true);
+</script>
+</body>
+</html>

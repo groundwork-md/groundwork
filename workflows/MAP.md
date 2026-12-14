@@ -12,7 +12,7 @@ category: "map"
 
 The concrete *how* for a recurring kind of work — read the whole file before doing that work.
 
-52 notes. Paths are relative to `workflows/`.
+53 notes. Paths are relative to `workflows/`.
 
 ## business
 
@@ -69,6 +69,10 @@ The concrete *how* for a recurring kind of work — read the whole file before d
 
 - [Distributed product specification sheet — master template](session/templates/distributed-product-spec-sheet-template.md)
 - [Enterprise software specification sheet — master template](session/templates/enterprise-spec-sheet-template.md)
+
+## session/templates/prototype
+
+- [Template: a clickable prototype with an assumption list for the owner to mark](session/templates/prototype/README.md)
 
 ## session/templates/spec-format
 

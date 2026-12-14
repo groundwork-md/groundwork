@@ -24,6 +24,7 @@ category: "session"
 | A specific behaviour | the domain file below |
 | An interface that outlives its implementation | `contracts/` |
 | Why something was chosen | `decisions/` |
+| What a person sees, and how it moves between screens | `05-interface/`: start with the prototype |
 
 ## Domains
 
@@ -33,7 +34,7 @@ category: "session"
 
 ## Identifier scheme
 
-`<DOMAIN>-<KIND>-<NNN>`, where kind is `REQ`, `UC`, `FAIL`, `INV` or `DEC`.
+`<DOMAIN>-<KIND>-<NNN>`, where kind is `REQ`, `UC`, `FAIL`, `INV`, `DEC`, `SCR` or `ASM`.
 
 **Identifiers are permanent.** A withdrawn requirement is marked withdrawn and keeps its number —
 renumbering breaks every ticket, commit and test that cited it.
