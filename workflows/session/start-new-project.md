@@ -113,11 +113,20 @@ click, and asking them to judge each guess in it, does. In the case that led to 
 complete in every other part produced an app its owner did not recognise, and a prototype built from
 the same spec plus a few sentences of the owner's own words was recognised at once.
 
+0. **The look is chosen, not inherited.** For a new area, or a new kind of screen, first render two or
+   three layout directions of its main screen on one board, in the brand's tokens, and let the owner pick
+   or mix, as the brand identity's rounds do for palette and type. The prototype is then drawn in the
+   picked direction. A prototype drawn by one agent "with almost no input" fixes content well and the look
+   by accident.
 1. **One agent builds the prototype**, holding the whole interface layer, the brand tokens and the
    owner's words on the area, quoted rather than paraphrased. It is one self-contained HTML page:
    the project's tokens and icons, real copy in the product's language, demo data marked as demo,
-   every screen of the area reachable, and every act completing and changing the demo state. Start
-   from `workflows/session/templates/prototype/`.
+   every screen of the area reachable, and every act completing and changing the demo state. It draws
+   each state a screen can be in (empty, loading, error, offline, a warning) at least once in the area,
+   since a state nobody drew is a state the building agent guesses. Start from
+   `workflows/session/templates/prototype/`. Once the area's widgets exist in the app (point 6), the
+   prototype of a later area is built from the app's own widgets in its review build or widget gallery,
+   not in hand-written HTML, so the look has one source and cannot drift.
 2. **The prototype lists its own guesses.** A panel beside it shows the screen in view (ID, kind,
    which bars show) and an assumption list: every choice the agent made that the spec, the
    references and the owner's words did not settle, each with an `ASM` ID, a link that opens the
@@ -134,14 +143,18 @@ the same spec plus a few sentences of the owner's own words was recognised at on
 6. **The prototype is the look, not only the structure.** Its styles are the widget library: the
    first build issue of an area ports each of the prototype's components (header, balance, buttons,
    cards, rows, sheets, tab bar) into one widget of the app, with the prototype's sizes, weights,
-   radii and colours, and every screen issue after it builds only from those widgets. A wireframe
-   library or an older widget set does not overrule the prototype where the two differ; a recorded
-   brand ruling does, and the conflict is put to the owner. The look itself is on the assumption
+   radii and colours, and every screen issue after it builds only from those widgets. The port happens
+   once: from then on the app's widget gallery, showing every widget in every state and both schemes,
+   is the widget library, and the hand-written prototype is kept only as the record of what was marked.
+   Wireframe pictures stop being a source for the look; a recorded brand ruling still overrules the
+   prototype, and the conflict is put to the owner. The look itself is on the assumption
    list (one entry per widget), so the owner marks it like any other guess.
 7. **The build is checked against the prototype, side by side.** Every brief for a screen or widget
    issue names the prototype's file and screens as binding and asks for paired screenshots, the
-   build beside the prototype at the same viewport, in the light and the dark scheme, on the target
-   platform as well as on any review build. The reviewer compares the pairs before merging: a
+   build beside the prototype at the same viewport, in the light and the dark scheme, taken on the
+   target platform by the device check of `workflows/repo-workflow/verify-before-merge.md` (a phone
+   simulator for a phone app): a browser is not a phone, and fonts, safe areas, gestures and the
+   keyboard differ. Pairs from a web review build alone do not accept a screen. The reviewer compares the pairs before merging: a
    visible difference is fixed, or named in the report and put to the owner. Tests and checks that
    pass do not show that a screen looks right; in the case that led to this point, six merged issues
    with every check clean produced a shell its owner said looked nothing like the prototype.
