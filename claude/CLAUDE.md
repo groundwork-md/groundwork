@@ -17,7 +17,7 @@ These fire on the situation, not on memory. **Read the file before starting the 
 
 | about to… | read first |
 | --- | --- |
-| start or restart a project | `workflows/session/start-new-project.md` |
+| new project, or screens (1c) | `workflows/session/start-new-project.md` |
 | create or redo a brand identity | `workflows/session/new-brand-identity.md` |
 | commit, or open a pull request | `workflows/repo-workflow/commits-and-prs.md` |
 | bootstrap a repo, branch, release | `workflows/repo-workflow/README.md` |

@@ -103,8 +103,9 @@ Work through each of these with the maintainer directly — nothing here gets as
 
 Applies to any product a person uses through screens, once the spec's interface layer
 (`workflows/session/templates/spec-format/format.md`, "The interface layer") is drafted and the brand
-identity is decided. It runs again whenever a new area of screens is added. **No screen is put into
-the backlog before its area has a marked prototype.**
+identity is decided. It runs again whenever a new area of screens is added, and in a project that is
+already built, before any change to how its screens look. **No screen is put into the backlog, and
+no screen is briefed to an agent, before its area has a marked prototype.**
 
 A spec carries rules well and pictures badly, and an owner's picture of a product is mostly pictures.
 Asking the owner to describe it in more text does not close that gap; showing them something they can
@@ -130,6 +131,20 @@ the same spec plus a few sentences of the owner's own words was recognised at on
 5. **Repeat until no assumption is marked wrong.** The accepted prototype and its marked list stay
    in `05-interface/prototype/` as the acceptance reference: each screen issue in step 3 cites its
    `SCR` ID and is done when a screenshot of the build matches that screen of the prototype.
+6. **The prototype is the look, not only the structure.** Its styles are the widget library: the
+   first build issue of an area ports each of the prototype's components (header, balance, buttons,
+   cards, rows, sheets, tab bar) into one widget of the app, with the prototype's sizes, weights,
+   radii and colours, and every screen issue after it builds only from those widgets. A wireframe
+   library or an older widget set does not overrule the prototype where the two differ; a recorded
+   brand ruling does, and the conflict is put to the owner. The look itself is on the assumption
+   list (one entry per widget), so the owner marks it like any other guess.
+7. **The build is checked against the prototype, side by side.** Every brief for a screen or widget
+   issue names the prototype's file and screens as binding and asks for paired screenshots, the
+   build beside the prototype at the same viewport, in the light and the dark scheme, on the target
+   platform as well as on any review build. The reviewer compares the pairs before merging: a
+   visible difference is fixed, or named in the report and put to the owner. Tests and checks that
+   pass do not show that a screen looks right; in the case that led to this point, six merged issues
+   with every check clean produced a shell its owner said looked nothing like the prototype.
 
 ## 2. Repo bootstrap
 
