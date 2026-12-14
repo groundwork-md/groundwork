@@ -12,7 +12,7 @@ category: "map"
 
 The concrete *how* for a recurring kind of work — read the whole file before doing that work.
 
-53 notes. Paths are relative to `workflows/`.
+54 notes. Paths are relative to `workflows/`.
 
 ## business
 
@@ -41,6 +41,7 @@ The concrete *how* for a recurring kind of work — read the whole file before d
 - [Repo workflow: milestones](repo-workflow/milestones.md)
 - [Repo workflow: releases](repo-workflow/releases.md)
 - [New repos start private; flipping to public is a deliberate, separate decision](repo-workflow/repos-start-private.md)
+- [Repo workflow: verify before merge, on the target platform, by someone other than the builder](repo-workflow/verify-before-merge.md)
 
 ## repo-workflow/adapters
 

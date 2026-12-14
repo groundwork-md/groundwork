@@ -112,6 +112,9 @@ grandfather list.
 
 ## Merge to done
 
+A branch an agent built passes `verify-before-merge.md` first: the device check, the independent verifier and
+the merge queue. Clean checks on the branch alone do not make it mergeable.
+
 In order. The sequence refuses to reach `done` while any acceptance criterion is unchecked, and
 verifies that the branch is genuinely contained in the base rather than trusting that a pull
 request was marked merged.

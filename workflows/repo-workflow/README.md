@@ -23,6 +23,7 @@ under `adapters/`. Swap the adapter and the rules stand.
 | [`issue-lifecycle.md`](issue-lifecycle.md) | Issue statuses and what each asserts, who may make which transition, and the lifecycle: authoring, claiming, mid-work discovery, rework, unclaiming, re-scoping, terminal states. |
 | [`milestones.md`](milestones.md) | What a milestone is, how it is named and closed. |
 | [`commits-and-prs.md`](commits-and-prs.md) | **The commit rule.** Conventional Commits with a required scope and an issue reference, no exemption; one PR per issue; review; the merge-to-done sequence. |
+| [`verify-before-merge.md`](verify-before-merge.md) | **The merge gate for agent-built work.** Device check on the target platform beside the prototype, an independent verifier that never reads the builder's report, leftovers filed, a merge queue over the combined result, requirement coverage. |
 | [`releases.md`](releases.md) | Per-package versions, changelogs, the security gate before a production merge, hotfixes. |
 | [`file-an-issue-for-every-bug.md`](file-an-issue-for-every-bug.md) | A bug that is not in the tracker does not exist for the project. |
 | [`repos-start-private.md`](repos-start-private.md) | A new repo starts private; going public is its own decision. |
