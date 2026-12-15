@@ -22,7 +22,7 @@ KEY = "-----BEGIN " + "RSA PRIVATE KEY-----"
 TOKEN = "gh" + "p_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
 USERS = "/" + "Users" + "/erika/project"
 HOMES = "/" + "home" + "/erika/project"
-MAIL = "erika" + "@" + "firma.test"
+MAIL = "erika" + "@" + "musterfirma.de"
 PUBLIC_IP = ".".join(["8", "8", "8", "8"])
 HRB = "HR" + "B 12345"
 
@@ -101,16 +101,17 @@ class Rules(unittest.TestCase):
         self.check(f"write to {MAIL}", "e-mail address")
 
     def test_email_exemptions(self):
-        repo = Repo(self, 'enabled = true\nallow_emails = ["security@firma.test"]')
+        repo = Repo(self, 'enabled = true\nallow_emails = ["security@firma.de"]')
         repo.write("a.md", "\n".join([
             "a@example.com", "b@example.org", "c@example.net", "d@mail.example.com",
-            "1234+erika@users.noreply.github.com", "noreply@github.com", "security@firma.test"]) + "\n")
+            "1234+erika@users.noreply.github.com", "noreply@github.com", "security@firma.de",
+            "a@b.example", "t@shop.test", "x@y.invalid", "dev@app.localhost"]) + "\n")
         done = repo.clean()
         self.assertEqual(done.returncode, 0, done.stdout)
 
     def test_allow_list_is_exact(self):
-        repo = Repo(self, 'enabled = true\nallow_emails = ["security@firma.test"]')
-        repo.write("a.md", "other@firma.test\n")
+        repo = Repo(self, 'enabled = true\nallow_emails = ["security@firma.de"]')
+        repo.write("a.md", "other@firma.de\n")
         self.assertEqual(repo.clean().returncode, 1)
 
     def test_ipv4(self):

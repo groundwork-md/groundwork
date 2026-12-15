@@ -1374,6 +1374,8 @@ CLEAN_SECRETS = (
 CLEAN_PRIVATE_PATH = re.compile(r"/(?:Users|home)/([^/\s`'\"]+)/|~/Documents\b|\b[A-Za-z]:\\Users\\")
 CLEAN_EMAIL = re.compile(r"(?<![\w.%+-])([\w.%+-]+)@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})\b")
 CLEAN_EXEMPT_DOMAINS = ("example.com", "example.org", "example.net")
+#: Top-level names reserved so that no address under them can be real (RFC 2606, RFC 6761).
+CLEAN_RESERVED_TLDS = ("example", "test", "invalid", "localhost")
 CLEAN_ATTRIBUTION_VERBS = re.compile(r"\b(?:decided|decision|ruling|said|wants|approved)\b", re.IGNORECASE)
 CLEAN_DECISION_SHAPE = re.compile(r"\([A-Z][a-z]+(?: [A-Z][a-z]+)*, 20\d\d-\d\d-\d\d")
 CLEAN_EXEMPT_NAMES = ("LICENSE", "NOTICE")
@@ -1439,6 +1441,8 @@ def _email_allowed(local: str, domain: str, allow: set[str]) -> bool:
     if f"{local}@{domain}".lower() in allow:
         return True
     if any(domain == d or domain.endswith("." + d) for d in CLEAN_EXEMPT_DOMAINS):
+        return True
+    if domain.rsplit(".", 1)[-1] in CLEAN_RESERVED_TLDS:
         return True
     return domain.endswith("noreply.github.com") or (local.lower() == "noreply" and domain == "github.com")
 
