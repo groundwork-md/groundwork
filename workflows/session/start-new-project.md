@@ -47,6 +47,8 @@ the start. **The project begins from the signed-off brief, never from the dump.*
    (`signed-off: <date>`). Only then does step 0 start, with the brief as its input. A later change
    of direction is written into the brief with its date, and the brief is signed off again.
 
+Whatever the brief says is written for a repository that could be shared today: `standards/tech/repositories-are-written-shareable.md`.
+
 The brief is short by design: one screen. If it does not fit, the dump held more than one project;
 say so and split it before signing off.
 

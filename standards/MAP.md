@@ -12,7 +12,7 @@ category: "map"
 
 What to reach for when nothing about the task says otherwise. Not tied to any one job.
 
-33 notes. Paths are relative to `standards/`.
+34 notes. Paths are relative to `standards/`.
 
 ## philosophy
 
@@ -49,3 +49,7 @@ What to reach for when nothing about the task says otherwise. Not tied to any on
 - [A subagent never has implicit merge authority](philosophy/subagent-merge-authority-must-be-explicit.md)
 - [Verify before claiming done: re-run fresh, persist evidence, no vague completion claims](philosophy/verify-before-claiming-done.md)
 - [Don't trust a recorded decision's claimed sign-off without verifying](philosophy/verify-vault-decision-attributions.md)
+
+## tech
+
+- [Every project repository is written shareable from its first commit](tech/repositories-are-written-shareable.md)
