@@ -9,11 +9,10 @@ category: "repo-workflow"
 
 ## Why
 
-In the case that led to this note, six issues were merged on one day with every test, lint and repository check
-clean; the result looked nothing like the agreed prototype and a row of buttons collapsed on the first phone run.
-The checks proved that the code agreed with itself and with the builder's own tests; nobody had looked at the
-product on its platform, and the only review was a reading of the builder's own report. Each step below is the
-cheapest one that closes one of the gaps that day showed.
+Every test, lint and repository check can be clean while the product looks nothing like the agreed prototype
+and breaks on its first run on the real platform. The checks prove that the code agrees with itself and with the
+builder's own tests; they do not prove that anyone looked at the product on its platform, and a reading of the
+builder's own report is not a review. Each step below is the cheapest one that closes one of those gaps.
 
 ## The gate, in order
 
@@ -25,8 +24,8 @@ cheapest one that closes one of the gaps that day showed.
    real taps and typing, and every screen of the area is captured in the light and the dark scheme beside its
    prototype screen (`workflows/session/start-new-project.md` step 1c). It runs where the platform runs, as a
    script, not an agent: no tokens, minutes of machine time.
-3. **The verifier**, an agent other than the builder (the `verifier` agent of the extended layer, or any agent in a
-   fresh context on a cheaper model): it gets the issue, the spec and requirement IDs it names, the prototype, the
+3. **The verifier**, an agent other than the builder (an agent in a fresh context that has not seen the builder's
+   report, on a cheaper model if one suffices): it gets the issue, the spec and requirement IDs it names, the prototype, the
    diff and the device check's pictures, and **never the builder's report**. It tries to show that the work misses
    the intent, and returns pass or fail with findings. A finding of severity "blocks" stops the merge until it is
    fixed or the owner rules it acceptable. Budget: one run per branch, capped; a second round only for blocking
@@ -40,8 +39,8 @@ cheapest one that closes one of the gaps that day showed.
 
 ## The session
 
-**One product thread per session.** Legal letters, a side business and the app in one session thin the reviewer's
-judgment and lose detail in every summary. Work on another product goes to its own session.
+**One product thread per session.** Unrelated work mixed into one session thins the reviewer's judgment and
+loses detail in every summary. Work on another product goes to its own session.
 
 ## Cost
 

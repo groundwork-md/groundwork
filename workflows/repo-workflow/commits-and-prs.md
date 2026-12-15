@@ -89,8 +89,9 @@ grandfather list.
 - **Never rely on a forge's auto-close keywords.** Closing is an explicit step after verification
   (below), never inferred from a merge event: a merge button click is not the same as "verified on
   the integration branch", and a keyword also misfires when the target branch is not the default.
-- **Review before merge, by a human.** The medium is free (terminal diff, web UI, desktop tool).
-  Green CI is a hard precondition, not a substitute.
+- **Review before merge, by someone other than the builder**: for agent-built work, by the gate in
+  `workflows/repo-workflow/verify-before-merge.md`. The medium is free (terminal diff, web UI,
+  desktop tool). Green CI is a hard precondition, not a substitute.
 - **Plain merge commits, never squash and never rebase-merge**, so each branch's commits and the
   fact that it was merged both survive in history.
 - **After merge, delete only the remote branch**; keep the local branch and remove the worktree.
