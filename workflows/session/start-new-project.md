@@ -109,9 +109,9 @@ no screen is briefed to an agent, before its area has a marked prototype.**
 
 A spec carries rules well and pictures badly, and an owner's picture of a product is mostly pictures.
 Asking the owner to describe it in more text does not close that gap; showing them something they can
-click, and asking them to judge each guess in it, does. In the case that led to this step, a spec
-complete in every other part produced an app its owner did not recognise, and a prototype built from
-the same spec plus a few sentences of the owner's own words was recognised at once.
+click, and asking them to judge each guess in it, does. A spec complete in every other part can still
+produce an app its owner does not recognise, while a prototype built from the same spec plus a few
+sentences of the owner's own words is recognised at once.
 
 0. **The look is chosen, not inherited.** For a new area, or a new kind of screen, first render two or
    three layout directions of its main screen on one board, in the brand's tokens, and let the owner pick
