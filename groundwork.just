@@ -48,6 +48,7 @@ doctor:
     echo "=== entry file ===";     {{gwk}} entry        || fail=1
     echo "=== commit history ==="; {{gwk}} check-log      || fail=1
     echo "=== hooks ===";          just hooks-verify     || fail=1
+    if {{gwk}} clean --is-enabled; then echo "=== clean ==="; {{gwk}} clean || fail=1; fi
     echo
     if [[ "$fail" -ne 0 ]]; then echo "DOCTOR FAILED"; else echo "all checks clean"; fi
     exit "$fail"
@@ -80,7 +81,7 @@ sensitive:
 symlinks:
     @{{gwk}} symlinks
 
-# Install the commit-msg hook into this repo's git dir
+# Install the commit-msg hook (and, when the repo opted into `[clean]`, the pre-commit hook) into this repo's git dir
 install-hooks:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -92,6 +93,11 @@ install-hooks:
     rm -f "$hooks_dir/hh.py"
     chmod +x "$hooks_dir/commit-msg"
     echo "installed commit-msg into $hooks_dir"
+    if {{gwk}} clean --is-enabled; then
+      cp {{quote(groundwork_base)}}/bin/pre-commit "$hooks_dir/pre-commit"
+      chmod +x "$hooks_dir/pre-commit"
+      echo "installed pre-commit (gwk clean --staged) into $hooks_dir"
+    fi
     echo "Verify it is live rather than assuming — run: just hooks-verify"
 
 # Confirm the installed hook is present, executable and byte-identical to bin/
@@ -100,13 +106,20 @@ hooks-verify:
     set -euo pipefail
     hooks_dir="$(git rev-parse --git-common-dir)/hooks"
     fail=0
-    for f in commit-msg gwk.py; do
+    files="commit-msg gwk.py"
+    if {{gwk}} clean --is-enabled; then files="$files pre-commit"; fi
+    for f in $files; do
       if [[ ! -f "$hooks_dir/$f" ]]; then echo "  MISSING  $f"; fail=1
       elif ! diff -q "$hooks_dir/$f" {{quote(groundwork_base)}}/bin/$f >/dev/null 2>&1; then
         echo "  STALE    $f (run: just install-hooks)"; fail=1
       else echo "  ok       $f"; fi
     done
     exit "$fail"
+
+# Fail when a tracked file holds a secret, a private path, an e-mail address, a name from the
+# deny-list or a decision attributed to a person (--staged: staged content only)
+clean *flags:
+    @{{gwk}} clean {{flags}}
 
 # Check one candidate subject without committing
 check-subject subject:

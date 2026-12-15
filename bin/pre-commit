@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+"""Run `gwk clean --staged` before a commit, when the repository opted in.
+
+Installed into a repo's real git dir by `just install-hooks` next to `commit-msg`. The opt-in is
+`[clean] enabled = true` in the repository's `groundwork-layer.toml`, read at commit time, so
+switching it off needs no reinstall. The rule is `standards/tech/repositories-are-written-shareable.md`.
+"""
+
+import os
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def main() -> int:
+    return subprocess.run([sys.executable, os.path.join(HERE, "gwk.py"), "clean", "--staged", "--if-enabled"]).returncode
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

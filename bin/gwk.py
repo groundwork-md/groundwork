@@ -17,6 +17,7 @@ import argparse
 import fnmatch
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -1356,6 +1357,225 @@ def cmd_publishable(args) -> int:
     return report("publishable (base subset)", problems)
 
 
+# ------------------------------------------------------------------------------- clean gate
+
+#: `gwk clean`: is the repository it runs in written shareable? The rule is
+#: `standards/tech/repositories-are-written-shareable.md`. It is opt-in per repository
+#: (`[clean] enabled = true`), because a layer that holds private data by design must not enable it.
+#: Findings print `path:line: rule`, never the matched text, so the output may land in a log.
+
+CLEAN_SECRETS = (
+    ("private-key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
+    ("github-token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})\b")),
+    ("aws-access-key", re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b")),
+    ("slack-token", re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}")),
+    ("api-key", re.compile(r"\b(?:sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{32,}|AIza[0-9A-Za-z_-]{35})\b")),
+)
+CLEAN_PRIVATE_PATH = re.compile(r"/(?:Users|home)/([^/\s`'\"]+)/|~/Documents\b|\b[A-Za-z]:\\Users\\")
+CLEAN_EMAIL = re.compile(r"(?<![\w.%+-])([\w.%+-]+)@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})\b")
+CLEAN_EXEMPT_DOMAINS = ("example.com", "example.org", "example.net")
+CLEAN_ATTRIBUTION_VERBS = re.compile(r"\b(?:decided|decision|ruling|said|wants|approved)\b", re.IGNORECASE)
+CLEAN_DECISION_SHAPE = re.compile(r"\([A-Z][a-z]+(?: [A-Z][a-z]+)*, 20\d\d-\d\d-\d\d")
+CLEAN_EXEMPT_NAMES = ("LICENSE", "NOTICE")
+CLEAN_EXEMPT_PREFIXES = ("CONTRIBUTORS",)
+CLEAN_EXEMPT_PATHS = (".groundwork/contributors", ".groundwork/allowed-signers")
+CLEAN_AUTHORSHIP_LINE = re.compile(r"\b(?:authors?|authored|co-authored|thanks|contributors?|by)\b", re.IGNORECASE)
+CLEAN_WINDOW_WORDS = 5
+
+
+def clean_root() -> str:
+    for candidate in (os.environ.get("GWK_LAYER"), _git_toplevel()):
+        if candidate:
+            return os.path.abspath(candidate)
+    return ROOT
+
+
+def clean_config(root: str) -> dict:
+    section = layer_config(root).get("clean", {})
+    return section if isinstance(section, dict) else {}
+
+
+def clean_enabled(root: str) -> bool:
+    return clean_config(root).get("enabled") is True
+
+
+def deny_file() -> str:
+    return os.environ.get("GROUNDWORK_DENY") or os.path.expanduser("~/.config/groundwork/deny.txt")
+
+
+def load_deny(path: str) -> tuple[list[tuple[int, re.Pattern]], list[str]]:
+    """The deny-list: one case-insensitive regex per line, `#` comments and blank lines skipped.
+
+    A rule's number is its line number in the file, so a finding points at the rule to edit without
+    echoing it. An invalid regex is a problem naming the rule number only.
+    """
+    rules, problems = [], []
+    with open(path, encoding="utf-8") as f:
+        for n, line in enumerate(f, 1):
+            text = line.strip()
+            if not text or text.startswith("#"):
+                continue
+            try:
+                rules.append((n, re.compile(text, re.IGNORECASE)))
+            except re.error:
+                problems.append(f"deny-list rule {n}: not a valid regular expression")
+    return rules, problems
+
+
+def _clean_exempt_path(relative: str, exempt: list[str]) -> bool:
+    name = os.path.basename(relative)
+    if name in CLEAN_EXEMPT_NAMES or name.startswith(CLEAN_EXEMPT_PREFIXES) or relative in CLEAN_EXEMPT_PATHS:
+        return True
+    for pattern in exempt:
+        if pattern.endswith("/") and relative.startswith(pattern):
+            return True
+        if fnmatch.fnmatch(relative, pattern):
+            return True
+    return False
+
+
+def _email_allowed(local: str, domain: str, allow: set[str]) -> bool:
+    domain = domain.lower()
+    if f"{local}@{domain}".lower() in allow:
+        return True
+    if any(domain == d or domain.endswith("." + d) for d in CLEAN_EXEMPT_DOMAINS):
+        return True
+    return domain.endswith("noreply.github.com") or (local.lower() == "noreply" and domain == "github.com")
+
+
+def _near_verb(line: str, span: tuple[int, int]) -> bool:
+    before = line[: span[0]].split()[-CLEAN_WINDOW_WORDS:]
+    after = line[span[1]:].split()[:CLEAN_WINDOW_WORDS]
+    return bool(CLEAN_ATTRIBUTION_VERBS.search(" ".join(before + after)))
+
+
+def clean_scan_text(relative: str, raw: str, deny: list[tuple[int, re.Pattern]],
+                    allow: set[str]) -> list[str]:
+    """Findings for one file's text, as `path:line: rule`. Never contains matched text."""
+    hits = []
+    is_changelog = os.path.basename(relative).upper().startswith("CHANGELOG")
+    for n, line in enumerate(raw.split("\n"), 1):
+        found = []
+        for rule, pattern in CLEAN_SECRETS:
+            if pattern.search(line):
+                found.append(f"secret ({rule})")
+        for m in CLEAN_PRIVATE_PATH.finditer(line):
+            owner = m.group(1)
+            if owner is None or not owner.startswith(("<", "$", "{", "%")):
+                found.append("private path")
+                break
+        for ip in IPV4.findall(line):
+            if not _ip_exempt(ip):
+                found.append("ipv4 address")
+                break
+        if GERMAN_ID.search(line):
+            found.append("german registration identifier")
+        # An authorship line in a changelog is the one place a person is named on purpose.
+        personal_ok = is_changelog and CLEAN_AUTHORSHIP_LINE.search(line)
+        if not personal_ok:
+            if any(not _email_allowed(m.group(1), m.group(2), allow) for m in CLEAN_EMAIL.finditer(line)):
+                found.append("e-mail address")
+            if CLEAN_DECISION_SHAPE.search(line):
+                found.append("decision attributed to a person")
+            attributed = False
+            for number, pattern in deny:
+                for m in pattern.finditer(line):
+                    found.append(f"deny-list rule {number}")
+                    attributed = attributed or _near_verb(line, m.span())
+                    break
+            if attributed:
+                found.append("decision attributed to a person")
+        for rule in dict.fromkeys(found):
+            hits.append(f"{relative}:{n}: {rule}")
+    return hits
+
+
+def _git_bytes(root: str, *args: str) -> bytes | None:
+    done = subprocess.run(["git", "-C", root, *args], capture_output=True)
+    return done.stdout if done.returncode == 0 else None
+
+
+def _as_text(blob: bytes | None) -> str | None:
+    if blob is None or b"\0" in blob[:8192]:
+        return None
+    try:
+        return blob.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def clean_files(root: str, staged: bool) -> list[str]:
+    args = (["diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"] if staged
+            else ["ls-files", "-z"])
+    out = _git_bytes(root, *args)
+    return [p for p in (out or b"").decode("utf-8", "replace").split("\0") if p]
+
+
+def gitleaks_findings(root: str, tracked: set[str]) -> list[str] | None:
+    """Fold gitleaks in when it is installed; None means it was not used. Redacted, tracked files only."""
+    if os.environ.get("GWK_CLEAN_GITLEAKS") == "0" or not shutil.which("gitleaks"):
+        return None
+    import json
+    done = subprocess.run(["gitleaks", "dir", "--no-banner", "--redact", "--report-format", "json",
+                           "--report-path", "-", "--exit-code", "0", root],
+                          capture_output=True, text=True)
+    try:
+        data = json.loads(done.stdout or "[]") or []
+    except ValueError:
+        return [f"gitleaks: unreadable result (exit {done.returncode})"] if done.returncode else []
+    hits = []
+    for item in data:
+        relative = os.path.relpath(item.get("File", ""), root)
+        if relative in tracked:
+            hits.append(f"{relative}:{item.get('StartLine', 0)}: secret (gitleaks {item.get('RuleID', '?')})")
+    return hits
+
+
+def cmd_clean(args) -> int:
+    root = clean_root()
+    if args.is_enabled:
+        return 0 if clean_enabled(root) else 1
+    if args.if_enabled and not clean_enabled(root):
+        return 0
+    cfg = clean_config(root)
+    exempt = [str(x) for x in cfg.get("exempt", [])]
+    allow = {str(x).lower() for x in cfg.get("allow_emails", [])}
+
+    problems: list[str] = []
+    deny, path = [], deny_file()
+    if os.path.isfile(path):
+        deny, bad = load_deny(path)
+        problems += bad
+    else:
+        print(f"  {YELLOW}notice{RESET} no deny-list at the configured path "
+              f"(GROUNDWORK_DENY, else ~/.config/groundwork/deny.txt): name checks skipped")
+
+    files = clean_files(root, args.staged)
+    scanned = 0
+    for relative in files:
+        if _clean_exempt_path(relative, exempt):
+            continue
+        if args.staged:
+            raw = _as_text(_git_bytes(root, "show", f":{relative}"))
+        else:
+            try:
+                with open(os.path.join(root, relative), "rb") as f:
+                    raw = _as_text(f.read())
+            except OSError:
+                raw = None
+        if raw is None:
+            continue
+        scanned += 1
+        problems += clean_scan_text(relative, raw, deny, allow)
+
+    if not args.staged:
+        folded = gitleaks_findings(root, {f for f in files if not _clean_exempt_path(f, exempt)})
+        if folded is not None:
+            problems += [p for p in folded if p not in problems]
+    print(f"  {DIM}{scanned} file(s) scanned{' (staged)' if args.staged else ''}{RESET}")
+    return report("clean", problems)
+
+
 # ------------------------------------------------------------------------------- @-import paths
 
 #: `@path` on its own line is how a command file or entry file pulls in another document. These are
@@ -2252,6 +2472,11 @@ def main() -> int:
     mp = sub.add_parser("memory-scan"); mp.add_argument("name"); mp.set_defaults(func=cmd_memory_scan)
     mm = sub.add_parser("map"); mm.add_argument("--check", action="store_true"); mm.set_defaults(func=cmd_map)
     sub.add_parser("entry").set_defaults(func=cmd_entry)
+    cl = sub.add_parser("clean", help="fail on secrets, private paths, e-mails, names: is this repo shareable?")
+    cl.add_argument("--staged", action="store_true", help="scan only the staged content (the pre-commit hook)")
+    cl.add_argument("--if-enabled", action="store_true", help="do nothing unless [clean] enabled = true")
+    cl.add_argument("--is-enabled", action="store_true", help="print nothing; exit 0 when enabled, else 1")
+    cl.set_defaults(func=cmd_clean)
     mg = sub.add_parser("migrate-from-heimathafen",
                         help="rewrite one private layer from the heimathafen names to groundwork")
     mg.add_argument("layer", help="the layer's directory")
