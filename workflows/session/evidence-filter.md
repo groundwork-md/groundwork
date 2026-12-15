@@ -72,6 +72,24 @@ Services Company* (Charlie Warren, 2026). The talk is craft, not research: it pr
 market, and the margins it names for service firms are the speaker's figures, not thresholds of
 this filter.
 
+## When the idea is a small info product
+
+A small info product here is a file, template, workbook or agent skill sold once and cheaply (about
+EUR 5–30), built in days, one of many under a theme brand. It is a catalogue bet, not a company: the
+filter asks whether the item is worth a few days of building, not whether it can carry the firm. The
+rules of evidence hold unchanged; four criteria change.
+
+| # | changed to | settled by | does not count |
+| --- | --- | --- | --- |
+| 2 | **Paid copies sell.** Someone is paid for an item of this kind, in any locale or format. | Named paid items of the same kind with a sales signal each: marketplace sales count, ratings, rank, a seller's stated sales. | Free options as competitors: they are the baseline, not the field. |
+| 3 | **A reason to pick this one.** Free options do **not** refute it: paid copies of this kind of item selling anyway is the evidence that buyers pay for convenience, format or trust. | The edge, named and checkable: a locale or language the paid items lack, a format, a bundle, a dated rules table, a skill the buyer runs. **Refuted** only when no paid item of this kind sells anywhere. | "Ours is better" with nothing named. |
+| 4 | **Unchanged, and it decides.** | The listing, marketplace or channel that brings the first ten sales, its size and its rule. | A channel whose rules you have not read. |
+| 5 | **Per item.** The build days are the cost to recover. | Build days, the price from the table in 2, the fee per sale, and the sales needed to recover the build at a stated day rate. The UG's fixed costs belong to the catalogue, not to one item. | Carrying the company's monthly costs on one item. |
+
+- **Budget: at most 15 searches and pages.** The verdict is *go* or *no-go*; there is no *park*.
+- **After a go, the listing is the test.** Sales in the first 60 days decide whether the line gets
+  more items. Fix that count before listing, as in "Fix the count before the money".
+
 ## Rules of evidence
 
 - **Tag every figure:** `[V]` read on a primary page in this session, `[U]` a snippet, a third
