@@ -1,6 +1,6 @@
 # CLAUDE.md — groundwork base layer
 
-This file routes; it does not hold content. Read the map, not this file, for detail.
+This file routes; it holds no content. Read the map, not this file, for detail.
 
 This is the **base layer**: the workflow and the mechanism, and nothing that is one person's answer.
 Vendors, jurisdiction, infrastructure and findings live in a private layer on top — see `README.md`.
@@ -17,7 +17,7 @@ These fire on the situation, not on memory. **Read the file before starting the 
 
 | about to… | read first |
 | --- | --- |
-| new project, or screens (1c) | `workflows/session/start-new-project.md` |
+| start/restart a project, or screens (1c) | `workflows/session/start-new-project.md` |
 | create or redo a brand identity | `workflows/session/new-brand-identity.md` |
 | commit, open or merge a PR | `workflows/repo-workflow/commits-and-prs.md` |
 | bootstrap a repo, branch, release | `workflows/repo-workflow/README.md` |
