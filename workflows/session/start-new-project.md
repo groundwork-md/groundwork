@@ -116,7 +116,7 @@ the same spec plus a few sentences of the owner's own words was recognised at on
 0. **The look is chosen, not inherited.** For a new area, or a new kind of screen, first render two or
    three layout directions of its main screen on one board, in the brand's tokens, and let the owner pick
    or mix, as the brand identity's rounds do for palette and type. The prototype is then drawn in the
-   picked direction. A prototype drawn by one agent "with almost no input" fixes content well and the look
+   picked direction. A prototype drawn by one agent with almost no input from the owner fixes content well and the look
    by accident.
 1. **One agent builds the prototype**, holding the whole interface layer, the brand tokens and the
    owner's words on the area, quoted rather than paraphrased. It is one self-contained HTML page:
@@ -141,11 +141,10 @@ the same spec plus a few sentences of the owner's own words was recognised at on
    in `05-interface/prototype/` as the acceptance reference: each screen issue in step 3 cites its
    `SCR` ID and is done when a screenshot of the build matches that screen of the prototype.
 6. **The prototype is the look, not only the structure.** Its styles are the widget library: the
-   first build issue of an area ports each of the prototype's components (header, balance, buttons,
-   cards, rows, sheets, tab bar) into one widget of the app, with the prototype's sizes, weights,
-   radii and colours, and every screen issue after it builds only from those widgets. The port happens
-   once: from then on the app's widget gallery, showing every widget in every state and both schemes,
-   is the widget library, and the hand-written prototype is kept only as the record of what was marked.
+   first build issue of an area ports every shared component of the prototype into one widget of the
+   app each, with the prototype's sizes, weights, radii and colours, and every screen issue after it
+   builds only from those widgets. The port happens once: from then on the app's widget gallery,
+   showing every widget in every state and both schemes, is the widget library, and the hand-written prototype is kept only as the record of what was marked.
    Wireframe pictures stop being a source for the look; a recorded brand ruling still overrules the
    prototype, and the conflict is put to the owner. The look itself is on the assumption
    list (one entry per widget), so the owner marks it like any other guess.

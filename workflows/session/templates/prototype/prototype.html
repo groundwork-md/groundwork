@@ -113,7 +113,7 @@ const FLOWS = {
   add: { name: "Add", scr: "SCR-020", steps: [
     (f) => ({ title: "How many?", body: `<div class="amount"><input inputmode="decimal" placeholder="0" value="${esc(f.d.n || "")}" oninput="S.flow.d.n=this.value;keep(this)"></div>`, ok: +f.d.n > 0 }),
     (f) => ({ title: "Check", body: `<p class="note">You add ${esc(f.d.n)}.</p>`, ok: true, cta: "Confirm", act: "sheet('SCR-030')" }),
-    (f) => ({ done: true, title: "Done", body: `<p class="note">Fertig returns to the screen that opened the flow.</p>`, ok: true, cta: "Done", act: "closeFlow()" })] },
+    (f) => ({ done: true, title: "Done", body: `<p class="note">Done returns to the screen that opened the flow.</p>`, ok: true, cta: "Done", act: "closeFlow()" })] },
 };
 const SHEETS = {
   "SCR-030": { name: "Confirm", render: () => ({ title: "Confirm", body: `<p class="note">One sheet at a time, over the flow.</p>`, cta: "Confirm", act: "S.sheet=null;S.flow.step++;render(true)" }) },
