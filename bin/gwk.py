@@ -1453,12 +1453,19 @@ def _near_verb(line: str, span: tuple[int, int]) -> bool:
     return bool(CLEAN_ATTRIBUTION_VERBS.search(" ".join(before + after)))
 
 
+#: A line carrying this text is skipped by the gate's own rules, in any comment syntax. It does not
+#: silence gitleaks, which has its own `gitleaks:allow`.
+CLEAN_LINE_MARKER = "gwk:clean-allow"
+
+
 def clean_scan_text(relative: str, raw: str, deny: list[tuple[int, re.Pattern]],
                     allow: set[str]) -> list[str]:
     """Findings for one file's text, as `path:line: rule`. Never contains matched text."""
     hits = []
     is_changelog = os.path.basename(relative).upper().startswith("CHANGELOG")
     for n, line in enumerate(raw.split("\n"), 1):
+        if CLEAN_LINE_MARKER in line:
+            continue
         found = []
         for rule, pattern in CLEAN_SECRETS:
             if pattern.search(line):
@@ -2476,7 +2483,9 @@ def main() -> int:
     mp = sub.add_parser("memory-scan"); mp.add_argument("name"); mp.set_defaults(func=cmd_memory_scan)
     mm = sub.add_parser("map"); mm.add_argument("--check", action="store_true"); mm.set_defaults(func=cmd_map)
     sub.add_parser("entry").set_defaults(func=cmd_entry)
-    cl = sub.add_parser("clean", help="fail on secrets, private paths, e-mails, names: is this repo shareable?")
+    cl = sub.add_parser("clean", help="fail on secrets, private paths, e-mails, names: is this repo shareable? "
+                        "A line containing `gwk:clean-allow` (in any comment syntax) is skipped by "
+                        "these rules; gitleaks needs its own `gitleaks:allow`.")
     cl.add_argument("--staged", action="store_true", help="scan only the staged content (the pre-commit hook)")
     cl.add_argument("--if-enabled", action="store_true", help="do nothing unless [clean] enabled = true")
     cl.add_argument("--is-enabled", action="store_true", help="print nothing; exit 0 when enabled, else 1")

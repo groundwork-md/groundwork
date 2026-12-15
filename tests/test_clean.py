@@ -123,6 +123,29 @@ class Rules(unittest.TestCase):
     def test_german_identifier(self):
         self.check(f"Amtsgericht {HRB}", "german registration identifier")
 
+    def test_line_marker_skips_that_line_only(self):
+        for marker in ("<!-- gwk:clean-allow -->", "# gwk:clean-allow"):
+            repo = Repo(self)
+            repo.write("a.md", f"host {PUBLIC_IP} {marker}\nhost {PUBLIC_IP}\n")
+            done = repo.clean()
+            self.assertEqual(done.returncode, 1, done.stdout)
+            self.assertNotIn("a.md:1:", done.stdout)
+            self.assertIn("a.md:2: ipv4 address", done.stdout)
+
+    def test_line_marker_covers_the_deny_list_and_decision_shape(self):
+        repo = Repo(self, deny="mustermann\\b\n")
+        repo.write("a.md", f"{NAME} decided this <!-- gwk:clean-allow -->\n(Mustermann, 2026-03-02) ok\n")
+        done = repo.clean()
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertNotIn("a.md:1:", done.stdout)
+        self.assertIn("a.md:2: deny-list rule 1", done.stdout)
+        self.assertIn("a.md:2: decision attributed to a person", done.stdout)
+
+    def test_line_marker_applies_per_line_in_the_text_scanner(self):
+        # gitleaks findings come from its own report and are not filtered by this marker (see the standard).
+        hits = gwk.clean_scan_text("a.md", f"{MAIL} # gwk:clean-allow\n{MAIL}\n", [], set())
+        self.assertEqual(hits, ["a.md:2: e-mail address"])
+
     def test_deny_list_reports_rule_number_not_text(self):
         deny = "# names\n\nmustermann\\b\nsecret-host-\\d+\n"
         repo = Repo(self, deny=deny)

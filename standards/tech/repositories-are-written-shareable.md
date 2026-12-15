@@ -50,6 +50,14 @@ Exempt are `LICENSE`, `NOTICE`, `CONTRIBUTORS*`, `.groundwork/contributors`,
 `.groundwork/allowed-signers`, authorship lines in `CHANGELOG*`, and the paths in `[clean] exempt`.
 Git authorship is not scanned.
 
+A single line can be exempted by carrying the marker `gwk:clean-allow`, in whatever comment syntax
+the file allows (`<!-- gwk:clean-allow -->` in Markdown, `# gwk:clean-allow` in a script). The gate
+skips that line for all of its own rules: secret shapes, paths, e-mails, addresses, identifiers, the
+deny-list names and attributed decisions. Use it for a false positive, such as a section number read
+as an address or a "(Source, date)" citation read as an attributed decision, instead of exempting
+the whole file. The marker does **not** silence `gitleaks`, which keeps its own `gitleaks:allow`;
+use that for a secret finding. The next line is scanned as usual.
+
 A repository opts in with `[clean] enabled = true` in its `groundwork-layer.toml`. Once it has,
 `just doctor` runs the gate and `just install-hooks` installs a `pre-commit` hook that scans the
 staged content. Layers that hold private data by design do not enable it.
