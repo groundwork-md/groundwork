@@ -4,8 +4,9 @@ type: "rule"
 category: "session"
 ---
 
-Runs **before** `evidence-filter.md`. The filter settles *whether* an idea is worth building, with
-sourced numbers; it assumes the idea is already defined. This step settles *what exactly* the idea
+Starts from the signed-off brief (`start-new-project.md`, "Before anything"), never from the
+maintainer's first unstructured message. Runs **before** `evidence-filter.md`. The filter settles
+*whether* an idea is worth building, with sourced numbers; it assumes the idea is already defined. This step settles *what exactly* the idea
 is: for whom, which job, in what form, paid by whom. It also runs when an existing project restarts
 and its definition is open again.
 

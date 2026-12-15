@@ -18,6 +18,38 @@ every copy; the higher-ranked layer is the more specific. The project's own note
 list, whitepaper draft) go in the layer that owns the project: a company's project in the company
 layer.
 
+## Before anything: turn the first message into a brief the maintainer signs off
+
+A new or restarted project usually begins as a brain dump: thoughts in the order they came, with
+goals, constraints, half-decisions and side remarks mixed together. Every later step reads whatever
+it was given, so an unstructured start is read differently by each step and by each agent briefed
+from it. The prototype step (§1c) closes that gap for screens; this step closes it for the words at
+the start. **The project begins from the signed-off brief, never from the dump.**
+
+1. **Keep the dump verbatim** as `vault/projects/<working-name>/brief-source.md`, unedited. It is the
+   record the brief is checked against.
+2. **Write the brief** next to it as `brief.md`, in this order:
+   - **Goal:** one sentence: what exists at the end, and for whom.
+   - **Why now:** the trigger or reason, as the maintainer gave it.
+   - **What done looks like:** what is delivered, and how the maintainer will know it works.
+   - **In scope / out of scope:** both stated; what the dump excluded goes under out of scope.
+   - **Constraints:** stack, money, time, jurisdiction, people, and the standing rules in the layers
+     that apply.
+   - **Already known:** facts, earlier attempts, notes in the layers.
+   - **Open questions:** each with a recommended answer.
+   - **Assumptions:** everything the brief says that the dump did not, marked as such.
+3. **Add nothing silently.** Every point of the dump is in the brief, or listed under a closing
+   **Left out** heading with the reason. Anything new is an assumption or an open question, never a
+   plain statement.
+4. **Show the brief and ask the open questions in the same round** (one question each, with the
+   recommendation first). Fold the answers in.
+5. **Sign-off:** the maintainer's explicit yes, recorded in the brief's frontmatter
+   (`signed-off: <date>`). Only then does step 0 start, with the brief as its input. A later change
+   of direction is written into the brief with its date, and the brief is signed off again.
+
+The brief is short by design: one screen. If it does not fit, the dump held more than one project;
+say so and split it before signing off.
+
 ## 0. First: idea conception, then the evidence filter
 
 An idea that is not yet one concrete definition (buyer, job, form, payer), or a project whose
